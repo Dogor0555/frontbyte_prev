@@ -67,6 +67,7 @@ export default function Sidebar({ onOpenPerfil, sidebarOpen, onClose }) {
   const [empresaLogo, setEmpresaLogo] = useState(null);
   const [permisos, setPermisos] = useState([]);
   const [loadingPermisos, setLoadingPermisos] = useState(true);
+  const [contingenciasPendientes, setContingenciasPendientes] = useState(0);
   const [headerExpanded, setHeaderExpanded] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -154,6 +155,42 @@ export default function Sidebar({ onOpenPerfil, sidebarOpen, onClose }) {
     cargarPermisos();
     verificarMultiplesEmpresas();
   }, []);
+
+  useEffect(() => {
+    let activo = true;
+    let intervalId = null;
+
+    const cargarPendientesContingencia = async () => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/contingencia/pendientes`, {
+          credentials: "include",
+          cache: "no-store",
+        });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (activo && data?.ok) {
+          setContingenciasPendientes(Number(data.total) || 0);
+        }
+      } catch (error) {
+        console.error("Error al cargar contingencias pendientes:", error);
+      }
+    };
+
+    cargarPendientesContingencia();
+    intervalId = setInterval(cargarPendientesContingencia, 60000);
+
+    const alVolver = () => cargarPendientesContingencia();
+    const alActualizar = () => cargarPendientesContingencia();
+    window.addEventListener("focus", alVolver);
+    window.addEventListener("contingencia:actualizada", alActualizar);
+
+    return () => {
+      activo = false;
+      if (intervalId) clearInterval(intervalId);
+      window.removeEventListener("focus", alVolver);
+      window.removeEventListener("contingencia:actualizada", alActualizar);
+    };
+  }, [pathname]);
 
   useEffect(() => {
     let active = true;
@@ -1148,7 +1185,13 @@ export default function Sidebar({ onOpenPerfil, sidebarOpen, onClose }) {
                     <Link
                       href={href}
                       onClick={handleNavigation}
-                      title={isReallyCollapsed ? name : ''}
+                      title={
+                        isReallyCollapsed
+                          ? name === "Contingencia" && contingenciasPendientes > 0
+                            ? `${name} — ${contingenciasPendientes} DTE pendiente(s) de enviar`
+                            : name
+                          : ''
+                      }
                       className={`
                         flex items-center gap-3 text-blue-100 
                         rounded-xl transition-all duration-300 ease-out relative
@@ -1165,9 +1208,26 @@ export default function Sidebar({ onOpenPerfil, sidebarOpen, onClose }) {
                       <span className={`text-lg transition-transform duration-300 ${!isReallyCollapsed && isActive(href) ? 'scale-110' : ''}`}>
                         {icon}
                       </span>
+                      {isReallyCollapsed && name === "Contingencia" && contingenciasPendientes > 0 && (
+                        <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-[9px] font-bold text-blue-950 flex items-center justify-center border border-blue-900 shadow-lg shadow-amber-500/50">
+                          {contingenciasPendientes > 9 ? "9+" : contingenciasPendientes}
+                        </span>
+                      )}
                       {!isReallyCollapsed && (
                         <>
-                          <span className="font-medium text-sm flex-1">{name}</span>
+                          <span className="font-medium text-sm flex-1">
+                            {name}
+                            {name === "Contingencia" && contingenciasPendientes > 0 && (
+                              <span className="block text-[10px] font-normal text-amber-200 leading-tight mt-0.5">
+                                DTE pendiente de enviar
+                              </span>
+                            )}
+                          </span>
+                          {name === "Contingencia" && contingenciasPendientes > 0 && (
+                            <span className="ml-2 min-w-[20px] h-5 px-1.5 rounded-full bg-amber-400 text-[10px] font-bold text-blue-950 flex items-center justify-center shadow-lg shadow-amber-500/50 animate-pulse">
+                              {contingenciasPendientes > 9 ? "9+" : contingenciasPendientes}
+                            </span>
+                          )}
                           {isActive(href) ? (
                             <div className="w-2 h-2 bg-blue-300 rounded-full animate-pulse"></div>
                           ) : (

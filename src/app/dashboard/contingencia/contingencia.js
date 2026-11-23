@@ -139,6 +139,19 @@ export default function ContingenciaView({ user, hasHaciendaToken, haciendaStatu
       })
     : [];
 
+  const limite72h = Date.now() - 72 * 60 * 60 * 1000;
+  const pendientes72h = Array.isArray(facturas)
+    ? facturas.filter((factura) => {
+        if (!factura) return false;
+        const sello = factura.sellorec;
+        if (sello && String(sello).trim()) return false;
+        const fecha = String(factura.fechaemision || "").slice(0, 10);
+        const hora = String(factura.horaemision || "00:00:00").slice(0, 8);
+        const emision = new Date(`${fecha}T${hora}-06:00`);
+        return !Number.isNaN(emision.getTime()) && emision.getTime() >= limite72h;
+      })
+    : [];
+
   const facturasOrdenadas = ordenarFacturasPorFecha(facturasFiltradas, ordenFecha);
 
   const indexOfLastItem = currentPage * itemsPerPage;
@@ -221,16 +234,41 @@ export default function ContingenciaView({ user, hasHaciendaToken, haciendaStatu
       const response = await fetch(`${API_BASE_URL}/contingencia/masiva`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'include'
+        credentials: 'include',
+        body: JSON.stringify({
+          iddtefacturas: facturasFiltradas.map((factura) => factura.iddtefactura),
+        }),
       });
 
       if (response.ok) {
         const resultado = await response.json();
-        addToast(`Lote de contingencia generado exitosamente para ${facturasFiltradas.length} documentos`, "success");
+        const totalLote = resultado?.lote?.total ?? facturasFiltradas.length;
+        addToast(`Lote de contingencia generado exitosamente para ${totalLote} documentos`, "success");
+        window.dispatchEvent(new Event("contingencia:actualizada"));
         window.location.reload();
       } else {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Error al generar el lote');
+        let errorData = {};
+        try {
+          errorData = await response.json();
+        } catch {
+          errorData = {};
+        }
+        const mh = errorData?.mh;
+        const mhMsg = typeof mh === "string"
+          ? mh
+          : (mh?.mensaje || mh?.message || mh?.descripcionMsg || null);
+        const observaciones = Array.isArray(errorData?.observaciones)
+          ? errorData.observaciones.join(" | ")
+          : (errorData?.observaciones || null);
+        const detalle = [
+          errorData?.detalles,
+          errorData?.mensaje,
+          errorData?.error,
+          mhMsg,
+          observaciones,
+        ].filter(Boolean).join(" · ");
+        const etapa = errorData?.etapa ? ` [${errorData.etapa}]` : "";
+        throw new Error(`${detalle || `HTTP ${response.status}`}${etapa}`);
       }
     } catch (error) {
       console.error('Error generando lote:', error);
@@ -611,6 +649,33 @@ export default function ContingenciaView({ user, hasHaciendaToken, haciendaStatu
         <div className="flex-1 overflow-y-auto">
           <div className="p-4 md:p-6">
             <div className="max-w-6xl mx-auto">
+              {pendientes72h.length > 0 && (
+                <div className="mb-5 rounded-r-lg border-l-4 border-amber-400 bg-amber-50 p-4 shadow-sm">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <FaExclamationTriangle className="mt-0.5 text-amber-500 flex-shrink-0" />
+                      <div>
+                        <p className="font-semibold text-amber-900">
+                          Tienes {pendientes72h.length} DTE pendiente{pendientes72h.length === 1 ? "" : "s"} de enviar (últimas 72 horas).
+                        </p>
+                        <p className="text-sm text-amber-800">
+                          Genera el lote antes de que venza el plazo.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFiltroFecha("todos");
+                        setCurrentPage(1);
+                      }}
+                      className="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-sm font-medium transition-colors"
+                    >
+                      Ver pendientes
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="mb-8">
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
                   <div>
