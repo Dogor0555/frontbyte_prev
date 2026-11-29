@@ -21,6 +21,9 @@ export default async function Dashboard() {
   if (!authStatus.isAuthenticated) {
     redirect("/auth/login");
   }
+  if (String(authStatus.user?.rol || "").toLowerCase() === "vendedorgas") {
+    redirect("/dashboard/gas");
+  }
 
   // Obtener información del usuario desde la cookie
   const userCookie = cookieStore.get("user");

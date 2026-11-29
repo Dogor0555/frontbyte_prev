@@ -47,7 +47,8 @@ import {
   FaCheckCircle,
   FaTimes,
   FaChevronLeft,
-  FaBarcode
+  FaBarcode,
+  FaGasPump
 } from "react-icons/fa";
 import logo from "../../../app/images/logoo.png";
 import { logout, isAdmin, seleccionarEmpresa, getEmpresasUsuario } from "../../services/auth";
@@ -95,6 +96,7 @@ export default function Sidebar({ onOpenPerfil, sidebarOpen, onClose }) {
     compras: false,
     soporte: false,
     lotificacion: false,
+    gas: false,
   });
 
   // Detectar si es móvil
@@ -388,6 +390,9 @@ export default function Sidebar({ onOpenPerfil, sidebarOpen, onClose }) {
       }
       else if (pathname.includes('/soporte')) {
         newOpenMenus.soporte = true;
+      }
+      else if (pathname.includes('/gas')) {
+        newOpenMenus.gas = true;
       }
       else if (pathname.includes('/empleados') || 
                pathname.includes('/productos') || 
@@ -778,6 +783,27 @@ export default function Sidebar({ onOpenPerfil, sidebarOpen, onClose }) {
       permiso: "Rentabilidad"
     },
     {
+      name: "Control de Gas",
+      icon: <FaGasPump />,
+      href: "#",
+      subMenu: [
+        {
+          name: ["vendedor", "vendedorgas"].includes(empleado?.rol) ? "Mi hoja diaria" : "Ventas y cortes",
+          icon: <FaReceipt />,
+          href: "/dashboard/gas",
+          permiso: "Gas - Ventas y caja"
+        },
+        ...(empleado?.rol === "admin" ? [{
+          name: "Inventario de cilindros",
+          icon: <FaBoxOpen />,
+          href: "/dashboard/gas/inventario",
+          permiso: "Gas - Inventario"
+        }] : []),
+      ],
+      menuKey: "gas",
+      permiso: "Control de Gas"
+    },
+    {
       name: "Lotificación",
       icon: <FaMapMarkerAlt />,
       href: "#",
@@ -824,7 +850,8 @@ export default function Sidebar({ onOpenPerfil, sidebarOpen, onClose }) {
     },
   ];
 
-  const menuItems = todosLosMenuItems.filter(item => {
+  const isGasSeller = empleado?.rol === "vendedorgas";
+  let menuItems = todosLosMenuItems.filter(item => {
     if (item.subMenu) {
       const subMenuConPermiso = item.subMenu.filter(subItem => 
         tienePermiso(subItem.permiso)
@@ -834,7 +861,11 @@ export default function Sidebar({ onOpenPerfil, sidebarOpen, onClose }) {
     return tienePermiso(item.permiso);
   });
 
-  if (tienePermiso("Administración")) {
+  if (isGasSeller) {
+    menuItems = menuItems.filter((item) => item.menuKey === "gas");
+  }
+
+  if (tienePermiso("Administración") && !isGasSeller) {
     const adminSubMenu = [];
     
     if (tienePermiso("Empleados")) {
@@ -1260,7 +1291,7 @@ export default function Sidebar({ onOpenPerfil, sidebarOpen, onClose }) {
 
                     <div className="flex items-center gap-2 mt-1 flex-wrap">
                       <span className="px-2.5 py-1 bg-blue-700/60 rounded-full text-blue-100 text-xs font-medium border border-blue-500/30 whitespace-nowrap">
-                        {empleado.rol}
+                        {empleado.rol === "vendedorgas" ? "Vendedor de gas" : empleado.rol}
                       </span>
 
                       <span className="text-xs text-blue-200 bg-blue-800/30 px-2 py-1 rounded-lg border border-blue-500/20 whitespace-nowrap">
@@ -1273,7 +1304,7 @@ export default function Sidebar({ onOpenPerfil, sidebarOpen, onClose }) {
             </div>
           )}
 
-          {empleado && !isReallyCollapsed && (
+          {empleado && !isGasSeller && !isReallyCollapsed && (
             <div className="bg-gradient-to-br from-blue-800/90 to-blue-700/90 p-4 border-t border-blue-600/50">
               <Link
                 href="/dashboard/editar_perfil"

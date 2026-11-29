@@ -1,0 +1,903 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import ExcelJS from "exceljs";
+import {
+  FaCheck,
+  FaClipboardCheck,
+  FaFileExcel,
+  FaGasPump,
+  FaMoneyBillWave,
+  FaPlus,
+  FaReceipt,
+  FaSyncAlt,
+  FaTimes,
+  FaTrash,
+  FaUser,
+} from "react-icons/fa";
+import { API_BASE_URL } from "@/lib/api";
+import { addToast } from "../components/Toast";
+import Footer from "../components/footer";
+import Navbar from "../components/navbar";
+import Sidebar from "../components/sidebar";
+
+const emptySale = {
+  cliente_nombre: "",
+  cliente_telefono: "",
+  cliente_ubicacion: "",
+  idcliente: "",
+  cliente_rapido_id: "",
+  guardar_cliente: true,
+  tipo_venta: "NORMAL",
+  efectivo_recibido: "",
+  monto_subsidio: "0",
+  referencia_subsidio: "",
+  monto_credito: "0",
+  observacion: "",
+  detalles: {},
+};
+
+const currency = (value) =>
+  new Intl.NumberFormat("es-SV", { style: "currency", currency: "USD" }).format(Number(value || 0));
+
+const formatPresentation = (value) => (value === "35_LB" ? "35 lb" : "25 lb");
+
+const todayInElSalvador = () => {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/El_Salvador",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+};
+
+const formatDate = (value) =>
+  value ? new Intl.DateTimeFormat("es-SV", { dateStyle: "medium" }).format(new Date(`${value}T12:00:00`)) : "";
+
+const api = async (path, options = {}) => {
+  const response = await fetch(`${API_BASE_URL}/gas${path}`, {
+    credentials: "include",
+    ...options,
+    headers: {
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...options.headers,
+    },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "No se pudo completar la operación");
+  return data;
+};
+
+const downloadJourneyExcel = async (journey) => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/gas/reportes/jornadas/${journey.id}/excel`, {
+      credentials: "include",
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || "No se pudo generar el Excel");
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `corte_${journey.fecha}_${journey.vendedor?.nombre || "vendedor"}.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    addToast(error.message, "error");
+  }
+};
+
+const downloadSalesReportExcel = async (report, filters) => {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "Byte Fusion Facturador";
+  workbook.created = new Date();
+  const columns = [
+    { header: "Fecha", key: "fecha", width: 16 },
+    { header: "Cliente", key: "cliente", width: 34 },
+    { header: "Teléfono", key: "telefono", width: 18 },
+    { header: "Dirección / ubicación", key: "ubicacion", width: 42 },
+    { header: "Productos vendidos", key: "productos", width: 54 },
+    { header: "Tipo de venta", key: "tipo", width: 18 },
+    { header: "Total", key: "total", width: 16 },
+    { header: "Efectivo pagado", key: "efectivo", width: 18 },
+    { header: "Subsidio", key: "subsidio", width: 16 },
+    { header: "Crédito", key: "credito", width: 16 },
+    { header: "Vendedor", key: "vendedor", width: 30 },
+  ];
+
+  const addReportSheet = (name, title, sales, summary) => {
+    const sheet = workbook.addWorksheet(name);
+    sheet.columns = columns;
+    sheet.mergeCells("A1:K1");
+    sheet.getCell("A1").value = title;
+    sheet.getCell("A1").font = { bold: true, size: 16, color: { argb: "FFFFFFFF" } };
+    sheet.getCell("A1").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF2563EB" } };
+    sheet.getCell("A1").alignment = { vertical: "middle" };
+    sheet.getRow(1).height = 28;
+    sheet.mergeCells("A2:K2");
+    sheet.getCell("A2").value = `Período: ${filters.fechaInicio} al ${filters.fechaFin}`;
+    sheet.getCell("A2").font = { italic: true, color: { argb: "FF4B5563" } };
+    sheet.getRow(4).values = columns.map((column) => column.header);
+    sheet.getRow(4).font = { bold: true, color: { argb: "FFFFFFFF" } };
+    sheet.getRow(4).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1D4ED8" } };
+    sheet.getRow(4).alignment = { vertical: "middle", wrapText: true };
+    sales.forEach((sale) => sheet.addRow({
+      fecha: sale.fecha,
+      cliente: sale.cliente_nombre,
+      telefono: sale.cliente_telefono || "",
+      ubicacion: sale.cliente_ubicacion || "",
+      productos: saleProducts(sale),
+      tipo: sale.tipo_venta,
+      total: Number(sale.total_venta || 0),
+      efectivo: Number(sale.efectivo_recibido || 0),
+      subsidio: Number(sale.monto_subsidio || 0),
+      credito: Number(sale.monto_credito || 0),
+      vendedor: sale.vendedor?.nombre || "",
+    }));
+    if (sales.length) {
+      for (let row = 5; row < 5 + sales.length; row += 1) {
+        for (const column of ["G", "H", "I", "J"]) sheet.getCell(`${column}${row}`).numFmt = '"$"#,##0.00';
+        sheet.getRow(row).alignment = { vertical: "top", wrapText: true };
+      }
+    }
+    const totalRow = Math.max(5, 5 + sales.length);
+    sheet.getCell(`F${totalRow}`).value = "TOTALES";
+    sheet.getCell(`F${totalRow}`).font = { bold: true };
+    for (const [column, key] of [["G", "total"], ["H", "efectivo"], ["I", "subsidio"], ["J", "credito"]]) {
+      sheet.getCell(`${column}${totalRow}`).value = Number(summary?.[key] || 0);
+      sheet.getCell(`${column}${totalRow}`).numFmt = '"$"#,##0.00';
+      sheet.getCell(`${column}${totalRow}`).font = { bold: true };
+    }
+    sheet.autoFilter = { from: "A4", to: `K${Math.max(4, 4 + sales.length)}` };
+    sheet.views = [{ state: "frozen", ySplit: 4 }];
+    return sheet;
+  };
+
+  addReportSheet("Ventas cobradas", "REPORTE DE VENTAS COBRADAS", report.ventas || [], report.resumen?.ventas);
+  addReportSheet("Ventas al crédito", "REPORTE DE VENTAS AL CRÉDITO", report.creditos || [], report.resumen?.creditos);
+  const buffer = await workbook.xlsx.writeBuffer();
+  const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `reporte_ventas_${filters.fechaInicio}_${filters.fechaFin}.xlsx`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+};
+
+function Stat({ label, value, tone = "blue" }) {
+  const tones = {
+    blue: "border-blue-200 bg-blue-50 text-blue-950",
+    amber: "border-blue-200 bg-blue-50 text-blue-950",
+    emerald: "border-emerald-200 bg-emerald-50 text-emerald-950",
+    rose: "border-rose-200 bg-rose-50 text-rose-950",
+  };
+  return (
+    <div className={`min-w-0 rounded-xl border p-3 sm:p-4 ${tones[tone]}`}>
+      <p className="text-xs font-semibold uppercase tracking-wide opacity-65">{label}</p>
+      <p className="mt-1 break-words text-xl font-bold tabular-nums sm:text-2xl">{value}</p>
+    </div>
+  );
+}
+
+function StatusBadge({ status }) {
+  const colors = {
+    ABIERTA: "bg-emerald-100 text-emerald-800",
+    ENVIADA: "bg-blue-100 text-blue-800",
+    CERRADA: "bg-slate-200 text-slate-700",
+    PENDIENTE: "bg-blue-100 text-blue-800",
+    APROBADO: "bg-emerald-100 text-emerald-800",
+    RECHAZADO: "bg-rose-100 text-rose-800",
+  };
+  return <span className={`rounded-full px-3 py-1 text-xs font-bold ${colors[status] || colors.CERRADA}`}>{status}</span>;
+}
+
+function ProductConfiguration({ context, onSaved }) {
+  const current = Object.fromEntries(
+    (context.configurations || []).map((item) => [item.presentacion, String(item.producto_id)])
+  );
+  const [mapping, setMapping] = useState({ "35_LB": current["35_LB"] || "", "25_LB": current["25_LB"] || "" });
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    const products = Object.entries(mapping)
+      .filter(([, productId]) => productId)
+      .map(([presentacion, producto_id]) => ({ presentacion, producto_id: Number(producto_id) }));
+    if (!products.length) return addToast("Seleccione al menos un producto", "error");
+    setSaving(true);
+    try {
+      await api("/configuracion/productos", { method: "PUT", body: JSON.stringify({ productos: products }) });
+      addToast("Productos configurados", "success");
+      await onSaved();
+    } catch (error) {
+      addToast(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="rounded-3xl border border-blue-100 bg-white p-5 shadow-sm">
+      <div className="mb-4 flex items-center gap-3">
+        <span className="rounded-xl bg-blue-950 p-3 text-white"><FaGasPump /></span>
+        <div>
+          <h2 className="font-bold text-slate-900">Productos del módulo</h2>
+          <p className="text-sm text-slate-500">Relacione los productos de esta sucursal con cada presentación.</p>
+        </div>
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        {["35_LB", "25_LB"].map((presentation) => (
+          <label key={presentation} className="text-sm font-semibold text-slate-700">
+            Cilindro de {formatPresentation(presentation)}
+            <select
+              value={mapping[presentation]}
+              onChange={(event) => setMapping((previous) => ({ ...previous, [presentation]: event.target.value }))}
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 outline-none focus:border-blue-500"
+            >
+              <option value="">Seleccione un producto</option>
+              {(context.availableProducts || []).map((product) => (
+                <option key={product.id} value={product.id}>{product.nombre} ({product.codigo})</option>
+              ))}
+            </select>
+          </label>
+        ))}
+      </div>
+      <button onClick={save} disabled={saving} className="mt-4 rounded-xl bg-blue-950 px-5 py-3 font-bold text-white disabled:opacity-50">
+        {saving ? "Guardando..." : "Guardar configuración"}
+      </button>
+    </section>
+  );
+}
+
+function OperationalConfiguration({ context, onSaved }) {
+  const [subsidyAmount, setSubsidyAmount] = useState(String(context.settings?.monto_subsidio ?? 8.04));
+  const [balances, setBalances] = useState(
+    Object.fromEntries((context.sellerBalances || []).map((item) => [item.idempleado, String(item.saldo_inicial)]))
+  );
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    if (Number(subsidyAmount) < 0 || Object.values(balances).some((value) => value === "" || Number(value) < 0)) {
+      return addToast("Ingrese montos válidos para el subsidio y los vendedores", "error");
+    }
+    setSaving(true);
+    try {
+      await api("/configuracion/operacion", {
+        method: "PUT",
+        body: JSON.stringify({
+          monto_subsidio: Number(subsidyAmount),
+          saldos_vendedores: (context.sellerBalances || []).map((seller) => ({
+            idempleado: seller.idempleado,
+            saldo_inicial: Number(balances[seller.idempleado] || 0),
+          })),
+        }),
+      });
+      addToast("Configuración diaria guardada", "success");
+      await onSaved();
+    } catch (error) {
+      addToast(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="rounded-2xl border border-gray-100 bg-white p-4 shadow-md md:p-5">
+      <div className="flex items-center gap-3">
+        <span className="rounded-lg bg-gradient-to-br from-blue-500 to-blue-700 p-3 text-white shadow-md"><FaMoneyBillWave /></span>
+        <div><h2 className="font-black text-slate-900">Montos fijos diarios</h2><p className="text-sm text-slate-500">Se aplican automáticamente al iniciar una nueva jornada.</p></div>
+      </div>
+      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(220px,0.7fr)_1.3fr]">
+        <label className="text-sm font-bold text-slate-700">Subsidio fijo por venta
+          <div className="mt-1 flex items-center rounded-xl border border-slate-300 bg-white px-3"><span className="font-black text-slate-500">$</span><input type="number" min="0" step="0.01" value={subsidyAmount} onChange={(event) => setSubsidyAmount(event.target.value)} className="min-w-0 flex-1 border-0 px-2 py-3 outline-none" /></div>
+          <span className="mt-1 block text-xs font-normal text-slate-500">Valor inicial recomendado: $8.04.</span>
+        </label>
+        <div><p className="text-sm font-bold text-slate-700">Saldo inicial fijo por vendedor</p><div className="mt-1 grid gap-2 sm:grid-cols-2">{(context.sellerBalances || []).map((seller) => <label key={seller.idempleado} className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-semibold text-slate-700"><span className="block truncate">{seller.nombre}</span><div className="mt-2 flex items-center rounded-lg border bg-white px-2"><span className="font-black text-slate-400">$</span><input type="number" min="0" step="0.01" value={balances[seller.idempleado] ?? ""} onChange={(event) => setBalances((previous) => ({ ...previous, [seller.idempleado]: event.target.value }))} className="min-w-0 flex-1 border-0 px-2 py-2 outline-none" /></div></label>)}{!context.sellerBalances?.length && <p className="text-sm text-slate-500">No hay vendedores activos en esta sucursal.</p>}</div></div>
+      </div>
+      <button onClick={save} disabled={saving || !context.sellerBalances?.length} className="mt-5 w-full rounded-lg bg-blue-600 px-5 py-3 font-bold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto">{saving ? "Guardando..." : "Guardar montos fijos"}</button>
+    </section>
+  );
+}
+
+function SaleForm({ configurations, journeyId, subsidyAmount, onSaved }) {
+  const [form, setForm] = useState(emptySale);
+  const [customers, setCustomers] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (form.cliente_nombre.trim().length < 2 || form.idcliente || form.cliente_rapido_id) {
+      setCustomers([]);
+      return;
+    }
+    const timeout = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const result = await api(`/clientes?q=${encodeURIComponent(form.cliente_nombre)}`);
+        setCustomers([
+          ...(result.clientes || []).map((item) => ({ ...item, source: "formal" })),
+          ...(result.clientesRapidos || []).map((item) => ({ ...item, source: "quick" })),
+        ]);
+      } catch {
+        setCustomers([]);
+      } finally {
+        setSearching(false);
+      }
+    }, 300);
+    return () => clearTimeout(timeout);
+  }, [form.cliente_nombre, form.idcliente, form.cliente_rapido_id]);
+
+  const updateDetail = (presentation, field, value) => {
+    setForm((previous) => ({
+      ...previous,
+      detalles: {
+        ...previous.detalles,
+        [presentation]: {
+          manejo_envase: "INTERCAMBIO",
+          cantidad_envases: "0",
+          precio_envase: "0",
+          ...(previous.detalles[presentation] || {}),
+          [field]: value,
+        },
+      },
+    }));
+  };
+
+  const detailRows = (configurations || []).map((configuration) => ({
+    ...configuration,
+    values: form.detalles[configuration.presentacion] || {},
+  }));
+  const saleTotal = detailRows.reduce((sum, row) => {
+    const quantity = Number(row.values.cantidad || 0);
+    const price = Number(row.values.precio_unitario || 0);
+    const containerTotal = row.values.manejo_envase === "VENTA_ENVASE"
+      ? Number(row.values.cantidad_envases || 0) * Number(row.values.precio_envase || 0)
+      : 0;
+    return sum + quantity * price + containerTotal;
+  }, 0);
+
+  useEffect(() => {
+    if (form.tipo_venta !== "SUBSIDIO") return;
+    const fixedSubsidy = Number(subsidyAmount || 0);
+    const cash = Math.max(0, saleTotal - fixedSubsidy).toFixed(2);
+    setForm((previous) => previous.efectivo_recibido === cash && Number(previous.monto_subsidio) === fixedSubsidy
+      ? previous
+      : { ...previous, efectivo_recibido: cash, monto_subsidio: String(fixedSubsidy) });
+  }, [form.tipo_venta, saleTotal, subsidyAmount]);
+
+  const selectCustomer = (customer) => {
+    setForm((previous) => ({
+      ...previous,
+      idcliente: customer.source === "formal" ? customer.idcliente : "",
+      cliente_rapido_id: customer.source === "quick" ? customer.id : "",
+      cliente_nombre: customer.nombre,
+      cliente_telefono: customer.telefono || "",
+      cliente_ubicacion: customer.complemento || customer.ubicacion || "",
+      guardar_cliente: false,
+    }));
+    setCustomers([]);
+  };
+
+  const save = async (event) => {
+    event.preventDefault();
+    const details = detailRows
+      .filter((row) => Number(row.values.cantidad) > 0)
+      .map((row) => ({
+        producto_id: row.producto_id,
+        cantidad: Number(row.values.cantidad),
+        precio_unitario: Number(row.values.precio_unitario),
+        manejo_envase: row.values.manejo_envase || "INTERCAMBIO",
+        cantidad_envases: Number(row.values.cantidad_envases || 0),
+        precio_envase: Number(row.values.precio_envase || 0),
+      }));
+    if (!form.cliente_nombre.trim() || !details.length) {
+      return addToast("Indique el cliente y al menos un producto", "error");
+    }
+
+    setSaving(true);
+    try {
+      let quickCustomerId = form.cliente_rapido_id;
+      if (!form.idcliente && !quickCustomerId && form.guardar_cliente) {
+        const customer = await api("/clientes-rapidos", {
+          method: "POST",
+          body: JSON.stringify({
+            nombre: form.cliente_nombre,
+            telefono: form.cliente_telefono,
+            ubicacion: form.cliente_ubicacion,
+          }),
+        });
+        quickCustomerId = customer.id;
+      }
+      await api(`/jornadas/${journeyId}/ventas`, {
+        method: "POST",
+        body: JSON.stringify({
+          ...form,
+          cliente_rapido_id: quickCustomerId || null,
+          idcliente: form.idcliente || null,
+          detalles: details,
+        }),
+      });
+      addToast("Venta registrada", "success");
+      setForm(emptySale);
+      await onSaved();
+    } catch (error) {
+      addToast(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form onSubmit={save} className="min-w-0 space-y-4 rounded-2xl border border-gray-100 bg-white p-4 shadow-md sm:space-y-5 md:p-6">
+      <div className="flex items-center gap-3">
+        <span className="rounded-lg bg-gradient-to-br from-blue-500 to-blue-700 p-3 text-white shadow-md"><FaPlus /></span>
+        <div>
+          <h2 className="text-lg font-black text-slate-900">Registrar venta</h2>
+          <p className="text-sm text-slate-500">Los precios se ingresan manualmente.</p>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-3 sm:p-4">
+        <p className="mb-3 flex items-center gap-2 font-black text-blue-950"><FaUser /> ¿A qué cliente se le vendió?</p>
+      <div className="relative grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <label className="md:col-span-1 text-sm font-semibold text-slate-700">
+          Cliente obligatorio
+          <input
+            required
+            value={form.cliente_nombre}
+            onChange={(event) => setForm((previous) => ({ ...previous, cliente_nombre: event.target.value, idcliente: "", cliente_rapido_id: "" }))}
+            placeholder="Nombre del cliente"
+            className="mt-1 w-full min-w-0 rounded-lg border border-gray-300 px-3 py-3 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+          />
+          {(customers.length > 0 || searching) && (
+            <div className="absolute z-20 mt-1 max-h-52 w-full max-w-md overflow-auto rounded-xl border bg-white p-1 shadow-xl">
+              {searching && <p className="p-3 text-sm text-slate-500">Buscando...</p>}
+              {customers.map((customer) => (
+                <button key={`${customer.source}-${customer.idcliente || customer.id}`} type="button" onClick={() => selectCustomer(customer)} className="block w-full rounded-lg p-3 text-left hover:bg-blue-50">
+                  <span className="block font-semibold">{customer.nombre}</span>
+                  <span className="text-xs text-slate-500">{customer.telefono || "Sin teléfono"}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </label>
+        <label className="text-sm font-semibold text-slate-700">
+          Teléfono
+          <input value={form.cliente_telefono} onChange={(event) => setForm((previous) => ({ ...previous, cliente_telefono: event.target.value }))} className="mt-1 w-full min-w-0 rounded-lg border border-gray-300 px-3 py-3 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500" />
+        </label>
+        <label className="text-sm font-semibold text-slate-700">
+          Local o caserío
+          <input value={form.cliente_ubicacion} onChange={(event) => setForm((previous) => ({ ...previous, cliente_ubicacion: event.target.value }))} className="mt-1 w-full min-w-0 rounded-lg border border-gray-300 px-3 py-3 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500" />
+        </label>
+      </div>
+      {!form.idcliente && !form.cliente_rapido_id && (
+        <label className="flex items-center gap-2 text-sm text-slate-600">
+          <input type="checkbox" checked={form.guardar_cliente} onChange={(event) => setForm((previous) => ({ ...previous, guardar_cliente: event.target.checked }))} />
+          Guardar como cliente frecuente del módulo
+        </label>
+      )}
+      </div>
+
+      <div className="space-y-3">
+        {detailRows.map((row) => (
+          <div key={row.presentacion} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <p className="font-black text-blue-950">{formatPresentation(row.presentacion)}</p>
+                <p className="text-xs text-slate-500">{row.producto?.nombre}</p>
+              </div>
+              <p className="font-bold text-slate-700">{currency(Number(row.values.cantidad || 0) * Number(row.values.precio_unitario || 0))}</p>
+            </div>
+            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <label className="text-xs font-semibold text-slate-600">Cantidad
+                <input type="number" min="0" step="1" value={row.values.cantidad || ""} onChange={(event) => updateDetail(row.presentacion, "cantidad", event.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-base" />
+              </label>
+              <label className="text-xs font-semibold text-slate-600">Precio unitario
+                <input type="number" min="0" step="0.01" value={row.values.precio_unitario || ""} onChange={(event) => updateDetail(row.presentacion, "precio_unitario", event.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-base" />
+              </label>
+              <label className="col-span-1 text-xs font-semibold text-slate-600 sm:col-span-2">Manejo del envase
+                <select value={row.values.manejo_envase || "INTERCAMBIO"} onChange={(event) => updateDetail(row.presentacion, "manejo_envase", event.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-base">
+                  <option value="INTERCAMBIO">Entregó vacío</option>
+                  <option value="PRESTAMO">Cilindro prestado</option>
+                  <option value="VENTA_ENVASE">Se vendió el cilindro</option>
+                  <option value="SIN_ENVASE">Sin movimiento de envase</option>
+                </select>
+              </label>
+              {["PRESTAMO", "VENTA_ENVASE"].includes(row.values.manejo_envase) && (
+                <label className="text-xs font-semibold text-slate-600">Cantidad de envases
+                  <input type="number" min="0" step="1" value={row.values.cantidad_envases || ""} onChange={(event) => updateDetail(row.presentacion, "cantidad_envases", event.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-base" />
+                </label>
+              )}
+              {row.values.manejo_envase === "VENTA_ENVASE" && (
+                <label className="text-xs font-semibold text-slate-600">Precio del envase
+                  <input type="number" min="0" step="0.01" value={row.values.precio_envase || ""} onChange={(event) => updateDetail(row.presentacion, "precio_envase", event.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-base" />
+                </label>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <label className="text-sm font-semibold text-slate-700">Tipo de venta
+          <select value={form.tipo_venta} onChange={(event) => { const type = event.target.value; const usesSubsidy = ["SUBSIDIO", "MIXTA"].includes(type); setForm((previous) => ({ ...previous, tipo_venta: type, monto_subsidio: usesSubsidy ? String(subsidyAmount || 0) : "0" })); }} className="mt-1 w-full rounded-xl border px-3 py-3">
+            <option value="NORMAL">Normal</option>
+            <option value="SUBSIDIO">Subsidio</option>
+            <option value="CREDITO">Crédito</option>
+            <option value="MIXTA">Mixta</option>
+          </select>
+        </label>
+        <label className="text-sm font-semibold text-slate-700">Efectivo recibido
+          <input type="number" min="0" step="0.01" value={form.efectivo_recibido} onChange={(event) => setForm((previous) => ({ ...previous, efectivo_recibido: event.target.value }))} className="mt-1 w-full rounded-xl border px-3 py-3" />
+        </label>
+        <label className="text-sm font-semibold text-slate-700">Monto de subsidio
+          <input type="number" readOnly value={form.monto_subsidio} className="mt-1 w-full rounded-xl border bg-slate-100 px-3 py-3 text-slate-600" />
+        </label>
+        <label className="text-sm font-semibold text-slate-700">Monto a crédito
+          <input type="number" min="0" step="0.01" value={form.monto_credito} onChange={(event) => setForm((previous) => ({ ...previous, monto_credito: event.target.value }))} className="mt-1 w-full rounded-xl border px-3 py-3" />
+        </label>
+      </div>
+      {Number(form.monto_subsidio) > 0 && (
+        <label className="block text-sm font-semibold text-slate-700">Referencia del subsidio
+          <input value={form.referencia_subsidio} onChange={(event) => setForm((previous) => ({ ...previous, referencia_subsidio: event.target.value }))} className="mt-1 w-full rounded-xl border px-3 py-3" />
+        </label>
+      )}
+      <label className="block text-sm font-semibold text-slate-700">Observación
+        <textarea value={form.observacion} onChange={(event) => setForm((previous) => ({ ...previous, observacion: event.target.value }))} className="mt-1 w-full rounded-xl border px-3 py-3" rows="2" />
+      </label>
+
+      <div className="flex flex-col gap-3 rounded-xl bg-blue-600 p-4 text-white sm:flex-row sm:items-center sm:justify-between">
+        <div><p className="text-xs uppercase tracking-wider text-blue-200">Total de la venta</p><p className="text-3xl font-black">{currency(saleTotal)}</p></div>
+        <button disabled={saving || !detailRows.length} className="w-full rounded-lg bg-white px-6 py-3 font-bold text-blue-700 transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto">{saving ? "Guardando..." : "Registrar venta"}</button>
+      </div>
+    </form>
+  );
+}
+
+function ExpenseForm({ journeyId, onSaved }) {
+  const [form, setForm] = useState({ categoria: "COMBUSTIBLE", concepto: "Combustible", valor: "" });
+  const save = async (event) => {
+    event.preventDefault();
+    try {
+      await api(`/jornadas/${journeyId}/gastos`, { method: "POST", body: JSON.stringify(form) });
+      addToast("Gasto enviado para aprobación", "success");
+      setForm({ categoria: "OTRO", concepto: "", valor: "" });
+      await onSaved();
+    } catch (error) {
+      addToast(error.message, "error");
+    }
+  };
+  return (
+    <form onSubmit={save} className="rounded-2xl border border-gray-100 bg-white p-4 shadow-md sm:p-5">
+      <h2 className="mb-4 flex items-center gap-2 font-black text-slate-900"><FaReceipt className="text-blue-600" /> Registrar gasto</h2>
+      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <select value={form.categoria} onChange={(event) => setForm((previous) => ({ ...previous, categoria: event.target.value, concepto: event.target.value === "COMBUSTIBLE" ? "Combustible" : event.target.value === "LLENADO_GAS" ? "Llenado de gas" : "" }))} className="rounded-xl border px-3 py-3">
+          <option value="COMBUSTIBLE">Combustible</option><option value="LLENADO_GAS">Llenado de gas</option><option value="OTRO">Otro</option>
+        </select>
+        <input value={form.concepto} onChange={(event) => setForm((previous) => ({ ...previous, concepto: event.target.value }))} placeholder="Concepto" className="rounded-xl border px-3 py-3" />
+        <div className="flex min-w-0 gap-2"><input type="number" min="0.01" step="0.01" value={form.valor} onChange={(event) => setForm((previous) => ({ ...previous, valor: event.target.value }))} placeholder="Valor" className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-3" /><button aria-label="Registrar gasto" className="shrink-0 rounded-lg bg-blue-600 px-4 text-white hover:bg-blue-700"><FaPlus /></button></div>
+      </div>
+    </form>
+  );
+}
+
+function SellerView({ context }) {
+  const [journey, setJourney] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [reportedCash, setReportedCash] = useState("");
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      setJourney(await api("/jornadas/hoy"));
+    } catch (error) {
+      addToast(error.message, "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { load(); }, []);
+
+  const confirmBalance = async () => {
+    try {
+      setJourney(await api(`/jornadas/${journey.id}/confirmar-saldo`, { method: "POST" }));
+      addToast("Saldo inicial confirmado", "success");
+    } catch (error) { addToast(error.message, "error"); }
+  };
+  const cancelSale = async (saleId) => {
+    const reason = window.prompt("Motivo de la anulación:");
+    if (!reason) return;
+    try {
+      await api(`/ventas/${saleId}`, { method: "DELETE", body: JSON.stringify({ motivo: reason }) });
+      addToast("Venta anulada", "success");
+      await load();
+    } catch (error) { addToast(error.message, "error"); }
+  };
+  const deleteExpense = async (expenseId) => {
+    if (!window.confirm("¿Eliminar este gasto pendiente?")) return;
+    try { await api(`/gastos/${expenseId}`, { method: "DELETE" }); await load(); }
+    catch (error) { addToast(error.message, "error"); }
+  };
+  const submit = async () => {
+    if (!window.confirm("Después de enviar no podrá modificar la jornada hasta que la administradora la revise.")) return;
+    try {
+      await api(`/jornadas/${journey.id}/enviar`, { method: "POST", body: JSON.stringify({ efectivo_reportado: reportedCash }) });
+      addToast("Corte enviado", "success");
+      await load();
+    } catch (error) { addToast(error.message, "error"); }
+  };
+
+  if (loading || !journey) return <div className="p-8 text-center text-slate-500">Preparando la jornada de hoy...</div>;
+  const canEdit = journey.estado === "ABIERTA";
+  return (
+    <div className="min-w-0 space-y-4 sm:space-y-5">
+        <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-md">
+        <div className="grid min-w-0 gap-4 p-4 sm:p-5 md:grid-cols-[minmax(0,1fr)_auto] md:items-center md:p-6">
+          <div className="min-w-0"><p className="text-sm font-semibold text-blue-600">Jornada del {journey.fecha}</p><h1 className="mt-1 break-words text-2xl font-bold text-gray-800 sm:text-3xl">{journey.vendedor?.nombre}</h1><div className="mt-3"><StatusBadge status={journey.estado} /></div></div>
+          <div className="min-w-0 rounded-xl border border-gray-100 bg-gray-50 p-4 sm:min-w-64"><p className="text-xs font-semibold uppercase tracking-wider text-gray-500">Saldo inicial</p><p className="text-3xl font-black text-gray-800">{currency(journey.saldo_inicial)}</p>{!journey.saldo_registrado_por && <p className="mt-2 text-xs text-blue-700">Pendiente de la administración</p>}{journey.saldo_registrado_por && !journey.saldo_confirmado_at && <button onClick={confirmBalance} className="mt-3 w-full rounded-lg bg-blue-600 px-4 py-3 font-bold text-white transition-colors hover:bg-blue-700">Confirmar recibido</button>}{journey.saldo_confirmado_at && <p className="mt-2 flex items-center gap-2 text-xs text-emerald-700"><FaCheck /> Confirmado</p>}</div>
+        </div>
+      </section>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Stat label="35 lb" value={journey.totales.cilindros_35} />
+        <Stat label="25 lb" value={journey.totales.cilindros_25} tone="amber" />
+        <Stat label="Efectivo ventas" value={currency(journey.totales.efectivo_ventas)} tone="emerald" />
+        <Stat label="A entregar" value={currency(journey.totales.efectivo_esperado_preliminar)} tone="rose" />
+      </div>
+      {!context.configurations?.length && <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 font-semibold text-blue-800">La administración debe configurar los productos antes de registrar ventas.</div>}
+      {canEdit && context.configurations?.length > 0 && <SaleForm configurations={context.configurations} journeyId={journey.id} subsidyAmount={context.settings?.monto_subsidio ?? 8.04} onSaved={load} />}
+      {canEdit && <ExpenseForm journeyId={journey.id} onSaved={load} />}
+
+      <div className="grid min-w-0 gap-4 lg:grid-cols-2 sm:gap-5">
+        <section className="rounded-3xl border bg-white p-5 shadow-sm">
+          <h2 className="mb-4 font-black text-slate-900">Ventas registradas</h2>
+          <div className="space-y-3">
+            {(journey.ventas || []).map((sale) => <div key={sale.id} className={`rounded-2xl border p-4 ${sale.estado === "ANULADA" ? "opacity-50" : ""}`}><div className="flex items-start justify-between gap-3"><div><p className="font-bold text-slate-900">{sale.cliente_nombre}</p><p className="text-xs text-slate-500">{[sale.cliente_telefono, sale.cliente_ubicacion].filter(Boolean).join(" · ") || "Sin datos de contacto"}</p><p className="mt-1 text-xs text-slate-500">{sale.tipo_venta} · {sale.detalles?.map((detail) => `${detail.cantidad} de ${formatPresentation(detail.presentacion)}`).join(", ")}</p></div><p className="font-black">{currency(sale.total_venta)}</p></div>{canEdit && sale.estado === "ACTIVA" && <button onClick={() => cancelSale(sale.id)} className="mt-3 text-xs font-bold text-rose-600">Anular venta</button>}</div>)}
+            {!journey.ventas?.length && <p className="text-sm text-slate-500">Todavía no hay ventas.</p>}
+          </div>
+        </section>
+        <section className="rounded-3xl border bg-white p-5 shadow-sm">
+          <h2 className="mb-4 font-black text-slate-900">Gastos reportados</h2>
+          <div className="space-y-3">{(journey.gastos || []).map((expense) => <div key={expense.id} className="flex items-center justify-between rounded-2xl border p-4"><div><p className="font-bold">{expense.concepto}</p><StatusBadge status={expense.estado} /></div><div className="text-right"><p className="font-black">{currency(expense.valor)}</p>{canEdit && expense.estado === "PENDIENTE" && <button onClick={() => deleteExpense(expense.id)} className="mt-1 text-rose-600"><FaTrash /></button>}</div></div>)}</div>
+        </section>
+      </div>
+      {canEdit && <section className="rounded-2xl border border-blue-100 bg-white p-4 shadow-md sm:p-5"><h2 className="text-xl font-bold text-gray-800">Enviar corte del día</h2><p className="mt-1 text-sm text-gray-600">Cuente el efectivo físico que entregará a la administración.</p><div className="mt-4 flex min-w-0 flex-col gap-3 sm:flex-row"><input type="number" min="0" step="0.01" value={reportedCash} onChange={(event) => setReportedCash(event.target.value)} placeholder="Efectivo físico" className="w-full min-w-0 rounded-lg border border-gray-300 px-4 py-3 text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 sm:flex-1" /><button onClick={submit} className="w-full rounded-lg bg-blue-600 px-6 py-3 font-bold text-white transition-colors hover:bg-blue-700 sm:w-auto">Enviar a revisión</button></div></section>}
+      {journey.estado !== "ABIERTA" && <section className="rounded-2xl border border-gray-100 bg-white p-5 text-center shadow-md"><FaClipboardCheck className="mx-auto text-4xl text-emerald-600" /><h2 className="mt-3 text-xl font-bold text-gray-800">{journey.estado === "CERRADA" ? "Corte cerrado" : "Esperando revisión"}</h2><p className="mt-1 text-sm text-gray-600">Efectivo reportado: {currency(journey.ultimo_corte?.efectivo_reportado)}</p></section>}
+    </div>
+  );
+}
+
+function AdminJourneyCard({ journey, onChanged }) {
+  const [balance, setBalance] = useState(String(journey.saldo_inicial || ""));
+  const [received, setReceived] = useState(String(journey.ultimo_corte?.efectivo_reportado || ""));
+  const [note, setNote] = useState("");
+  const action = async (callback) => { try { await callback(); await onChanged(); } catch (error) { addToast(error.message, "error"); } };
+  const setOpening = () => action(async () => { await api(`/jornadas/${journey.id}/saldo-inicial`, { method: "PATCH", body: JSON.stringify({ saldo_inicial: balance }) }); addToast("Saldo inicial registrado", "success"); });
+  const review = (expense, status) => action(async () => { await api(`/gastos/${expense.id}/revision`, { method: "PATCH", body: JSON.stringify({ estado: status }) }); });
+  const close = () => action(async () => { await api(`/cortes/${journey.ultimo_corte.id}/cerrar`, { method: "POST", body: JSON.stringify({ efectivo_recibido: received, nota_cierre: note }) }); addToast("Corte cerrado", "success"); });
+  const reopen = () => { const reason = window.prompt("Motivo de reapertura:"); if (reason) action(async () => { await api(`/cortes/${journey.ultimo_corte.id}/reabrir`, { method: "POST", body: JSON.stringify({ motivo: reason }) }); addToast("Jornada reabierta", "success"); }); };
+  return (
+    <article className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-blue-600">Vendedor</p><h3 className="text-xl font-black text-slate-900">{journey.vendedor?.nombre}</h3><p className="mt-1 text-xs font-semibold text-slate-500">{formatDate(journey.fecha)}</p></div><div className="flex flex-col items-end gap-2"><StatusBadge status={journey.estado} /><button onClick={() => downloadJourneyExcel(journey)} className="flex items-center gap-2 rounded-xl bg-emerald-100 px-3 py-2 text-xs font-black text-emerald-800"><FaFileExcel /> Exportar Excel</button></div></div>
+      <div className="mt-4 grid grid-cols-2 gap-3"><Stat label="35 lb" value={journey.totales.cilindros_35} /><Stat label="25 lb" value={journey.totales.cilindros_25} tone="amber" /><Stat label="Efectivo" value={currency(journey.totales.efectivo_ventas)} tone="emerald" /><Stat label="Esperado" value={currency(journey.totales.efectivo_esperado)} tone="rose" /></div>
+      <div className="mt-4 space-y-2">
+        <p className="text-sm font-black text-slate-700">Ventas y clientes</p>
+        {(journey.ventas || []).filter((sale) => sale.estado === "ACTIVA").map((sale) => (
+          <div key={sale.id} className="rounded-xl border border-blue-100 bg-blue-50 p-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="font-black text-blue-950">{sale.cliente_nombre}</p>
+                <p className="text-xs text-slate-600">{[sale.cliente_telefono, sale.cliente_ubicacion].filter(Boolean).join(" · ") || "Sin datos de contacto"}</p>
+                <p className="mt-1 text-xs font-semibold text-slate-600">{sale.detalles?.map((detail) => `${detail.cantidad} de ${formatPresentation(detail.presentacion)}`).join(", ")}</p>
+              </div>
+              <div className="text-right">
+                <p className="font-black text-blue-950">{currency(sale.total_venta)}</p>
+                <p className="text-xs text-slate-500">Efectivo {currency(sale.efectivo_recibido)}</p>
+              </div>
+            </div>
+          </div>
+        ))}
+        {!(journey.ventas || []).some((sale) => sale.estado === "ACTIVA") && <p className="text-sm text-slate-400">Sin ventas registradas.</p>}
+      </div>
+      {!journey.saldo_confirmado_at && journey.estado === "ABIERTA" && <div className="mt-4 rounded-2xl bg-blue-50 p-4"><p className="mb-2 text-sm font-bold text-blue-950">Saldo inicial entregado</p><div className="flex gap-2"><input type="number" min="0" step="0.01" value={balance} onChange={(event) => setBalance(event.target.value)} className="min-w-0 flex-1 rounded-xl border px-3 py-2" /><button onClick={setOpening} className="rounded-xl bg-blue-950 px-4 font-bold text-white">Registrar</button></div></div>}
+      <div className="mt-4 space-y-2"><p className="text-sm font-black text-slate-700">Gastos</p>{(journey.gastos || []).map((expense) => <div key={expense.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3"><div><p className="text-sm font-bold">{expense.concepto} · {currency(expense.valor)}</p><StatusBadge status={expense.estado} /></div>{expense.estado === "PENDIENTE" && <div className="flex gap-2"><button onClick={() => review(expense, "APROBADO")} className="rounded-lg bg-emerald-100 p-2 text-emerald-700"><FaCheck /></button><button onClick={() => review(expense, "RECHAZADO")} className="rounded-lg bg-rose-100 p-2 text-rose-700"><FaTimes /></button></div>}</div>)}{!journey.gastos?.length && <p className="text-sm text-slate-400">Sin gastos reportados.</p>}</div>
+      {journey.estado === "ENVIADA" && <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4"><p className="font-bold text-gray-800">Recibir efectivo</p><p className="text-xs text-gray-600">Vendedor reportó {currency(journey.ultimo_corte?.efectivo_reportado)}</p><input type="number" min="0" step="0.01" value={received} onChange={(event) => setReceived(event.target.value)} placeholder="Efectivo recibido" className="mt-3 w-full rounded-lg border border-gray-300 px-3 py-3" /><textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Justificación si existe diferencia" className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-3" rows="2" /><button onClick={close} className="mt-2 w-full rounded-lg bg-blue-600 px-4 py-3 font-bold text-white hover:bg-blue-700">Recibir y cerrar</button></div>}
+      {journey.estado === "CERRADA" && <div className="mt-4 rounded-2xl bg-slate-100 p-4"><p className="font-bold">Recibido: {currency(journey.ultimo_corte?.efectivo_recibido)}</p><p className={`text-sm font-bold ${Number(journey.ultimo_corte?.diferencia) < 0 ? "text-rose-600" : "text-emerald-700"}`}>Diferencia: {currency(journey.ultimo_corte?.diferencia)}</p><button onClick={reopen} className="mt-3 text-sm font-bold text-blue-700">Reabrir con autorización</button></div>}
+    </article>
+  );
+}
+
+function AdminHistory() {
+  const today = todayInElSalvador();
+  const initialFilters = {
+    fechaInicio: `${today.slice(0, 8)}01`,
+    fechaFin: today,
+    idempleado: "",
+    estado: "",
+    tipoVenta: "",
+    diferencia: "",
+  };
+  const [filters, setFilters] = useState(initialFilters);
+  const [result, setResult] = useState({ jornadas: [], vendedores: [], resumen: {}, paginacion: {} });
+  const [expandedId, setExpandedId] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  const load = async (page = 1, values = filters) => {
+    setLoading(true);
+    try {
+      const query = new URLSearchParams({ pagina: String(page), limite: "20" });
+      Object.entries(values).forEach(([key, value]) => { if (value) query.set(key, value); });
+      const data = await api(`/admin/historial?${query.toString()}`);
+      setResult(data);
+      setExpandedId(null);
+    } catch (error) {
+      addToast(error.message, "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // The initial query runs once; later filter changes are applied by the search button.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { load(1, initialFilters); }, []);
+
+  const updateFilter = (key, value) => setFilters((previous) => ({ ...previous, [key]: value }));
+  const reset = () => { setFilters(initialFilters); load(1, initialFilters); };
+  const summary = result.resumen || {};
+  const pagination = result.paginacion || {};
+
+  return (
+    <div className="space-y-5">
+      <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div>
+          <h2 className="text-xl font-black text-slate-900">Buscar en el historial</h2>
+          <p className="mt-1 text-sm text-slate-500">Consulte hasta un año por búsqueda. Para ver un solo día, seleccione la misma fecha en ambos campos.</p>
+        </div>
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <label className="text-sm font-bold text-slate-700">Desde<input type="date" value={filters.fechaInicio} max={filters.fechaFin} onChange={(event) => updateFilter("fechaInicio", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 font-normal" /></label>
+          <label className="text-sm font-bold text-slate-700">Hasta<input type="date" value={filters.fechaFin} min={filters.fechaInicio} onChange={(event) => updateFilter("fechaFin", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 font-normal" /></label>
+          <label className="text-sm font-bold text-slate-700">Vendedor<select value={filters.idempleado} onChange={(event) => updateFilter("idempleado", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 font-normal"><option value="">Todos los vendedores</option>{(result.vendedores || []).map((seller) => <option key={seller.idempleado} value={seller.idempleado}>{seller.nombre}{seller.estado ? "" : " (inactivo)"}</option>)}</select></label>
+          <label className="text-sm font-bold text-slate-700">Estado<select value={filters.estado} onChange={(event) => updateFilter("estado", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 font-normal"><option value="">Todos los estados</option><option value="ABIERTA">Abierta</option><option value="ENVIADA">Enviada</option><option value="CERRADA">Cerrada</option></select></label>
+          <label className="text-sm font-bold text-slate-700">Tipo de venta<select value={filters.tipoVenta} onChange={(event) => updateFilter("tipoVenta", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 font-normal"><option value="">Todos los tipos</option><option value="NORMAL">Normal</option><option value="SUBSIDIO">Subsidio</option><option value="CREDITO">Crédito</option><option value="MIXTA">Mixta</option></select></label>
+          <label className="text-sm font-bold text-slate-700">Resultado de caja<select value={filters.diferencia} onChange={(event) => updateFilter("diferencia", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 font-normal"><option value="">Cualquier resultado</option><option value="CON_DIFERENCIA">Con diferencia</option><option value="FALTANTE">Con faltante</option><option value="SOBRANTE">Con sobrante</option><option value="CUADRADO">Caja cuadrada</option></select></label>
+        </div>
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row"><button onClick={() => load()} disabled={loading} className="w-full rounded-lg bg-blue-600 px-6 py-3 font-bold text-white hover:bg-blue-700 disabled:opacity-50 sm:w-auto">{loading ? "Buscando..." : "Buscar"}</button><button onClick={reset} disabled={loading} className="w-full rounded-lg border border-gray-300 bg-white px-5 py-3 font-semibold text-gray-700 hover:bg-gray-50 sm:w-auto">Limpiar filtros</button></div>
+      </section>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <Stat label="Jornadas" value={summary.jornadas || 0} />
+        <Stat label="Monto vendido" value={currency(summary.ventas)} tone="amber" />
+        <Stat label="Efectivo" value={currency(summary.efectivo)} tone="emerald" />
+        <Stat label="Gastos aprobados" value={currency(summary.gastos)} tone="rose" />
+        <div className="col-span-2 lg:col-span-1"><Stat label="Diferencia neta" value={currency(summary.diferencia)} tone={Number(summary.diferencia) < 0 ? "rose" : "blue"} /></div>
+      </div>
+
+      <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-md">
+        <div className="flex items-center justify-between border-b p-5"><div><h2 className="text-xl font-black text-slate-900">Resultados</h2><p className="text-sm text-slate-500">{pagination.total || 0} jornadas encontradas</p></div><button onClick={() => load(pagination.pagina || 1)} className="rounded-xl border bg-white p-3 text-blue-800"><FaSyncAlt /></button></div>
+        {loading ? <p className="p-10 text-center text-slate-500">Consultando historial...</p> : !result.jornadas?.length ? <div className="p-10 text-center text-slate-500"><FaReceipt className="mx-auto mb-3 text-3xl" />No hay jornadas que coincidan con los filtros.</div> : (
+          <>
+            <div className="hidden overflow-x-auto lg:block">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-4">Fecha</th><th className="px-5 py-4">Vendedor</th><th className="px-5 py-4 text-center">35 lb</th><th className="px-5 py-4 text-center">25 lb</th><th className="px-5 py-4 text-right">Efectivo</th><th className="px-5 py-4 text-right">Gastos</th><th className="px-5 py-4 text-right">Diferencia</th><th className="px-5 py-4">Estado</th><th className="px-5 py-4"></th></tr></thead>
+                <tbody className="divide-y">{result.jornadas.map((journey) => { const difference = journey.ultimo_corte?.estado === "CERRADO" ? Number(journey.ultimo_corte.diferencia) : null; return <tr key={journey.id} className="hover:bg-blue-50/40"><td className="whitespace-nowrap px-5 py-4 font-semibold">{formatDate(journey.fecha)}</td><td className="px-5 py-4 font-bold text-slate-900">{journey.vendedor?.nombre}</td><td className="px-5 py-4 text-center">{journey.totales.cilindros_35}</td><td className="px-5 py-4 text-center">{journey.totales.cilindros_25}</td><td className="px-5 py-4 text-right font-semibold">{currency(journey.totales.efectivo_ventas)}</td><td className="px-5 py-4 text-right">{currency(journey.totales.gastos_aprobados)}</td><td className={`px-5 py-4 text-right font-black ${difference < 0 ? "text-rose-600" : difference > 0 ? "text-amber-700" : "text-emerald-700"}`}>{difference == null ? "Pendiente" : currency(difference)}</td><td className="px-5 py-4"><StatusBadge status={journey.estado} /></td><td className="px-5 py-4"><button onClick={() => setExpandedId(expandedId === journey.id ? null : journey.id)} className="whitespace-nowrap font-black text-blue-700">{expandedId === journey.id ? "Ocultar" : "Ver detalle"}</button></td></tr>; })}</tbody>
+              </table>
+            </div>
+            <div className="divide-y lg:hidden">{result.jornadas.map((journey) => { const difference = journey.ultimo_corte?.estado === "CERRADO" ? Number(journey.ultimo_corte.diferencia) : null; return <div key={journey.id} className="p-5"><div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase text-blue-600">{formatDate(journey.fecha)}</p><p className="font-black text-slate-900">{journey.vendedor?.nombre}</p></div><StatusBadge status={journey.estado} /></div><div className="mt-3 grid grid-cols-2 gap-2 text-sm"><p>35 lb: <strong>{journey.totales.cilindros_35}</strong></p><p>25 lb: <strong>{journey.totales.cilindros_25}</strong></p><p>Efectivo: <strong>{currency(journey.totales.efectivo_ventas)}</strong></p><p>Diferencia: <strong>{difference == null ? "Pendiente" : currency(difference)}</strong></p></div><button onClick={() => setExpandedId(expandedId === journey.id ? null : journey.id)} className="mt-4 rounded-xl bg-blue-50 px-4 py-2 text-sm font-black text-blue-800">{expandedId === journey.id ? "Ocultar detalle" : "Ver detalle"}</button></div>; })}</div>
+          </>
+        )}
+      </section>
+
+      {expandedId && result.jornadas?.find((item) => item.id === expandedId) && <div><h2 className="mb-3 text-xl font-black text-slate-900">Detalle de la jornada</h2><AdminJourneyCard journey={result.jornadas.find((item) => item.id === expandedId)} onChanged={() => load(pagination.pagina || 1)} /></div>}
+
+      {pagination.paginas > 1 && <div className="flex items-center justify-center gap-3"><button onClick={() => load(pagination.pagina - 1)} disabled={pagination.pagina <= 1 || loading} className="rounded-xl border bg-white px-4 py-2 font-bold disabled:opacity-40">Anterior</button><span className="text-sm font-bold text-slate-600">Página {pagination.pagina} de {pagination.paginas}</span><button onClick={() => load(pagination.pagina + 1)} disabled={pagination.pagina >= pagination.paginas || loading} className="rounded-xl border bg-white px-4 py-2 font-bold disabled:opacity-40">Siguiente</button></div>}
+    </div>
+  );
+}
+
+const saleProducts = (sale) => (sale.detalles || []).map((detail) =>
+  `${detail.cantidad} de ${formatPresentation(detail.presentacion)}${detail.producto?.nombre ? ` (${detail.producto.nombre})` : ""}`
+).join(", ");
+
+function SalesReportSection({ title, description, rows, summary, credit = false }) {
+  return (
+      <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-md">
+      <div className="border-b bg-gray-50 p-4 sm:p-5"><h2 className="text-xl font-bold text-gray-800">{title}</h2><p className="text-sm text-gray-600">{description}</p><div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold"><span>{summary?.registros || 0} registros</span><span>Total: {currency(summary?.total)}</span><span>Efectivo: {currency(summary?.efectivo)}</span>{credit && <span className="text-blue-700">Crédito: {currency(summary?.credito)}</span>}</div></div>
+      {!rows?.length ? <p className="p-8 text-center text-sm text-slate-500">No hay registros en este apartado.</p> : <>
+        <div className="hidden overflow-x-auto xl:block"><table className="w-full text-left text-sm"><thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500"><tr><th className="px-4 py-3">Fecha</th><th className="px-4 py-3">Cliente y teléfono</th><th className="px-4 py-3">Qué se vendió</th><th className="px-4 py-3 text-right">Total</th><th className="px-4 py-3 text-right">Efectivo</th><th className="px-4 py-3 text-right">Subsidio</th>{credit && <th className="px-4 py-3 text-right">Crédito</th>}<th className="px-4 py-3">Vendedor</th></tr></thead><tbody className="divide-y">{rows.map((sale) => <tr key={sale.id}><td className="whitespace-nowrap px-4 py-4 font-semibold">{formatDate(sale.fecha)}</td><td className="px-4 py-4"><p className="font-black text-gray-900">{sale.cliente_nombre}</p><p className="text-xs text-gray-500">{sale.cliente_telefono || "Sin teléfono"}</p></td><td className="max-w-xs px-4 py-4 text-gray-600">{saleProducts(sale)}</td><td className="px-4 py-4 text-right font-bold">{currency(sale.total_venta)}</td><td className="px-4 py-4 text-right">{currency(sale.efectivo_recibido)}</td><td className="px-4 py-4 text-right">{currency(sale.monto_subsidio)}</td>{credit && <td className="px-4 py-4 text-right font-bold text-blue-700">{currency(sale.monto_credito)}</td>}<td className="px-4 py-4 font-semibold">{sale.vendedor?.nombre}</td></tr>)}</tbody></table></div>
+        <div className="divide-y xl:hidden">{rows.map((sale) => <article key={sale.id} className="p-5"><div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase text-blue-600">{formatDate(sale.fecha)}</p><h3 className="font-black text-slate-900">{sale.cliente_nombre}</h3><p className="text-sm text-slate-500">{sale.cliente_telefono || "Sin teléfono"}</p></div><p className="text-lg font-black">{currency(sale.total_venta)}</p></div><p className="mt-3 text-sm text-slate-600">{saleProducts(sale)}</p><div className="mt-3 grid grid-cols-2 gap-2 text-sm"><p>Efectivo: <strong>{currency(sale.efectivo_recibido)}</strong></p><p>Subsidio: <strong>{currency(sale.monto_subsidio)}</strong></p>{credit && <p>Crédito: <strong>{currency(sale.monto_credito)}</strong></p>}<p>Vendió: <strong>{sale.vendedor?.nombre}</strong></p></div></article>)}</div>
+      </>}
+    </section>
+  );
+}
+
+function AdminSalesReport({ sellers = [] }) {
+  const today = todayInElSalvador();
+  const initialFilters = { fechaInicio: `${today.slice(0, 8)}01`, fechaFin: today, idempleado: "", q: "" };
+  const [filters, setFilters] = useState(initialFilters);
+  const [result, setResult] = useState({ ventas: [], creditos: [], vendedores: sellers, resumen: {} });
+  const [loading, setLoading] = useState(false);
+  const [hasGenerated, setHasGenerated] = useState(false);
+  const [reportError, setReportError] = useState("");
+  const load = async (values = filters) => {
+    setLoading(true);
+    setReportError("");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      const query = new URLSearchParams();
+      Object.entries(values).forEach(([key, value]) => { if (value) query.set(key, value); });
+      const data = await api(`/admin/reporte-ventas?${query.toString()}`, { signal: controller.signal });
+      setResult(data);
+      await downloadSalesReportExcel(data, values);
+      setHasGenerated(true);
+    } catch (error) {
+      const message = error.name === "AbortError"
+        ? "La consulta tardó demasiado. Revise la conexión e intente nuevamente."
+        : error.message || "No se pudo generar el reporte de ventas.";
+      setReportError(message);
+      addToast(message, "error");
+    } finally {
+      clearTimeout(timeout);
+      setLoading(false);
+    }
+  };
+  const updateFilter = (key, value) => setFilters((previous) => ({ ...previous, [key]: value }));
+
+  return (
+    <div className="space-y-5">
+      <form onSubmit={(event) => { event.preventDefault(); load(filters); }} className="rounded-2xl border border-gray-100 bg-white p-4 shadow-md sm:p-5"><div><h2 className="text-xl font-bold text-gray-800">Reporte de ventas</h2><p className="text-sm text-gray-600">Consulte clientes, teléfonos, pagos y el vendedor responsable.</p></div><div className="mt-5 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"><label className="text-sm font-semibold text-gray-700">Desde<input type="date" value={filters.fechaInicio} max={filters.fechaFin} onChange={(event) => updateFilter("fechaInicio", event.target.value)} className="mt-1 w-full min-w-0 rounded-lg border border-gray-300 px-3 py-3 font-normal focus:border-blue-500 focus:outline-none" /></label><label className="text-sm font-semibold text-gray-700">Hasta<input type="date" value={filters.fechaFin} min={filters.fechaInicio} onChange={(event) => updateFilter("fechaFin", event.target.value)} className="mt-1 w-full min-w-0 rounded-lg border border-gray-300 px-3 py-3 font-normal focus:border-blue-500 focus:outline-none" /></label><label className="text-sm font-semibold text-gray-700">Vendedor<select value={filters.idempleado} onChange={(event) => updateFilter("idempleado", event.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-3 font-normal"><option value="">Todos los vendedores</option>{(result.vendedores || []).map((seller) => <option key={seller.idempleado} value={seller.idempleado}>{seller.nombre}</option>)}</select></label><label className="text-sm font-semibold text-gray-700">Cliente o teléfono<input value={filters.q} onChange={(event) => updateFilter("q", event.target.value)} placeholder="Buscar cliente" className="mt-1 w-full min-w-0 rounded-lg border border-gray-300 px-3 py-3 font-normal" /></label></div><button type="submit" aria-busy={loading} className="mt-4 w-full rounded-lg bg-blue-600 px-6 py-3 font-bold text-white hover:bg-blue-700 sm:w-auto">{loading ? "Generando Excel…" : "Generar reporte en Excel"}</button></form>
+      {reportError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-800">{reportError}</div>}
+      {loading ? <div role="status" className="rounded-2xl border border-blue-100 bg-white p-8 text-center font-semibold text-blue-700 shadow-md">Consultando ventas para el rango seleccionado…</div> : !hasGenerated ? <div className="rounded-2xl border border-dashed border-gray-300 bg-white p-8 text-center text-gray-600"><FaReceipt className="mx-auto mb-3 text-3xl text-blue-600" /><p className="font-semibold text-gray-800">Selecciona los filtros y pulsa “Generar reporte”.</p><p className="mt-1 text-sm">Los resultados aparecerán aquí.</p></div> : <>
+        <SalesReportSection title="Ventas cobradas" description="Ventas sin saldo pendiente de crédito." rows={result.ventas} summary={result.resumen?.ventas} />
+        <SalesReportSection title="Ventas al crédito" description="Ventas que contienen un monto pendiente a crédito." rows={result.creditos} summary={result.resumen?.creditos} credit />
+      </>}
+    </div>
+  );
+}
+
+function AdminView({ context, reloadContext }) {
+  const [view, setView] = useState("daily");
+  const [date, setDate] = useState(todayInElSalvador());
+  const [journeys, setJourneys] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const load = async () => { setLoading(true); try { const result = await api(`/admin/jornadas?fecha=${date}`); setJourneys(result.jornadas || []); } catch (error) { addToast(error.message, "error"); } finally { setLoading(false); } };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [date]);
+  const totals = journeys.reduce((result, item) => ({ sellers: result.sellers + 1, sales: result.sales + Number(item.totales.ventas), cash: result.cash + Number(item.totales.efectivo_ventas), closed: result.closed + (item.estado === "CERRADA" ? 1 : 0) }), { sellers: 0, sales: 0, cash: 0, closed: 0 });
+  return (
+    <div className="space-y-5">
+      <section className="rounded-2xl bg-blue-600 p-4 text-white shadow-md sm:p-6"><div className="flex min-w-0 flex-col gap-4 md:flex-row md:items-end md:justify-between"><div className="min-w-0"><p className="font-semibold text-blue-100">Control de caja</p><h1 className="mt-1 text-2xl font-bold sm:text-3xl">Panel de administración</h1><p className="mt-2 text-sm text-blue-100">Revise la operación diaria, el historial y los reportes.</p></div>{view === "daily" && <label className="block shrink-0 text-sm font-semibold">Fecha<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="mt-1 block max-w-full rounded-lg border-0 px-3 py-3 text-gray-900" /></label>}</div><div className="mt-5 grid grid-cols-1 gap-1 rounded-xl bg-blue-700/60 p-1 sm:inline-flex sm:w-auto sm:flex-wrap"><button onClick={() => setView("daily")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "daily" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Operación diaria</button><button onClick={() => setView("history")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "history" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Historial</button><button onClick={() => setView("sales")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "sales" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Reporte de ventas</button></div></section>
+      {view === "daily" ? <>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4"><Stat label="Vendedores activos" value={totals.sellers} /><Stat label="Monto vendido" value={currency(totals.sales)} tone="amber" /><Stat label="Efectivo ventas" value={currency(totals.cash)} tone="emerald" /><Stat label="Cortes cerrados" value={`${totals.closed}/${totals.sellers}`} tone="rose" /></div>
+        <OperationalConfiguration context={context} onSaved={reloadContext} />
+        <ProductConfiguration context={context} onSaved={reloadContext} />
+        <div className="flex items-center justify-between"><h2 className="text-xl font-black text-slate-900">Jornadas del día</h2><button onClick={load} className="rounded-xl border bg-white p-3 text-blue-800"><FaSyncAlt /></button></div>
+        {loading ? <p className="py-10 text-center text-slate-500">Cargando jornadas...</p> : <div className="grid gap-5 xl:grid-cols-2">{journeys.map((journey) => <AdminJourneyCard key={journey.id} journey={journey} onChanged={load} />)}{!journeys.length && <div className="rounded-3xl border border-dashed bg-white p-10 text-center text-slate-500 xl:col-span-2"><FaUser className="mx-auto mb-3 text-3xl" />Los vendedores todavía no han ingresado para generar sus jornadas.</div>}</div>}
+      </> : view === "history" ? <AdminHistory /> : <AdminSalesReport sellers={context.sellerBalances || []} />}
+    </div>
+  );
+}
+
+export default function GasControl({ user, hasHaciendaToken, haciendaStatus }) {
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [context, setContext] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const loadContext = async () => { setLoading(true); try { setContext(await api("/contexto")); } catch (error) { addToast(error.message, "error"); } finally { setLoading(false); } };
+  useEffect(() => { loadContext(); }, []);
+  return (
+    <div className="flex h-screen overflow-hidden bg-gray-50 text-gray-800">
+      <Sidebar sidebarOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="sticky top-0 z-30 border-b bg-white/90 backdrop-blur"><Navbar user={user} hasHaciendaToken={hasHaciendaToken} haciendaStatus={haciendaStatus} onToggleSidebar={() => setSidebarOpen((open) => !open)} sidebarOpen={sidebarOpen} /></div>
+        <main className="flex-1 overflow-y-auto"><div className="mx-auto max-w-7xl p-4 md:p-6">{loading || !context ? <div className="p-10 text-center">Cargando módulo...</div> : context.role === "admin" ? <AdminView context={context} reloadContext={loadContext} /> : <SellerView context={context} />}</div><Footer /></main>
+      </div>
+    </div>
+  );
+}

@@ -104,7 +104,8 @@ export default function Empleados({
   ];
 
   // Roles disponibles
-  const roles = ["admin", "vendedor"];
+  const roles = ["admin", "vendedor", "vendedorgas"];
+  const formatRole = (role) => role === "vendedorgas" ? "Vendedor de gas" : role;
 
   const getTipoDocumentoNombre = (codigo) => {
     const tipo = tiposDocumento.find((t) => t.codigo === codigo);
@@ -665,7 +666,7 @@ export default function Empleados({
                             {empleado.correo}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                            {empleado.rol}
+                            {formatRole(empleado.rol)}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                             <span
@@ -831,7 +832,7 @@ export default function Empleados({
                             Rol:
                           </span>
                           <span className="text-sm text-gray-900">
-                            {empleado.rol}
+                            {formatRole(empleado.rol)}
                           </span>
                         </div>
                         <div className="flex justify-between">
@@ -1036,7 +1037,7 @@ export default function Empleados({
                   </option>
                   {roles.map((rol) => (
                     <option key={rol} value={rol}>
-                      {rol}
+                        {formatRole(rol)}
                     </option>
                   ))}
                 </select>
@@ -1265,7 +1266,7 @@ export default function Empleados({
                   </option>
                   {roles.map((rol) => (
                     <option key={rol} value={rol}>
-                      {rol}
+                        {formatRole(rol)}
                     </option>
                   ))}
                 </select>

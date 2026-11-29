@@ -146,11 +146,12 @@ export const checkAuthStatus = async (cookie = '') => {
     }
 
     const userData = await authResponse.json();
+    const isGasSeller = String(userData.user?.rol || "").toLowerCase() === "vendedorgas";
     
     // Obtener todos los empleados y buscar por email
     let userWithCompleteInfo = userData.user;
     
-    if (userData.user && userData.user.emailemp) {
+    if (userData.user && userData.user.emailemp && !isGasSeller) {
       try {
         const empleadosResponse = await fetch(`${API_BASE_URL}/empleados/getAll`, {
           method: 'GET',
@@ -185,6 +186,14 @@ export const checkAuthStatus = async (cookie = '') => {
     let hasHaciendaToken = false;
     let haciendaData = { valid: false };
     try {
+      if (isGasSeller) {
+        return {
+          isAuthenticated: true,
+          hasHaciendaToken: false,
+          haciendaStatus: haciendaData,
+          user: userWithCompleteInfo,
+        };
+      }
       const haciendaStatus = await fetch(`${API_BASE_URL}/statusTokenhacienda`, {
         method: 'GET',
         headers: {
