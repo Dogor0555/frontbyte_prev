@@ -18,9 +18,9 @@ export const login = async (email, password) => {
 
   if (!response.ok) {
     let msg = '';
+    let errData = null;
     try {
-      const errData = await response.json();
-      msg = errData.message || errData.error || JSON.stringify(errData);
+      errData = await response.json();
     } catch (e) {
       try {
         msg = await response.text();
@@ -28,6 +28,11 @@ export const login = async (email, password) => {
         msg = '';
       }
     }
+
+    if (errData?.code === "emision_deshabilitada") {
+      throw new Error(errData.mensaje || "La emisión está deshabilitada. Contacta al administrador del sistema.");
+    }
+    if (errData) msg = errData.mensaje || errData.message || errData.error || JSON.stringify(errData);
 
     const errorDetail = `URL ${loginUrl} - HTTP ${response.status} ${response.statusText}${msg ? ' - ' + msg : ''}`;
     throw new Error(`Credenciales inválidas. Detalle: ${errorDetail}`);
