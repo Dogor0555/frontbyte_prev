@@ -30,7 +30,9 @@ export const login = async (email, password) => {
     }
 
     if (errData?.code === "emision_deshabilitada") {
-      throw new Error(errData.mensaje || "La emisión está deshabilitada. Contacta al administrador del sistema.");
+      const error = new Error(errData.mensaje || "La emisión está deshabilitada. Contacta al administrador del sistema.");
+      error.code = errData.code;
+      throw error;
     }
     if (errData) msg = errData.mensaje || errData.message || errData.error || JSON.stringify(errData);
 

@@ -265,6 +265,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState("");
+  const [suspensionMessage, setSuspensionMessage] = useState("");
   const [fieldErrors, setFieldErrors] = useState({ email: "", password: "" });
   
   // Estados para el modal de selección de empresa
@@ -344,6 +345,10 @@ export default function LoginPage() {
         
       } catch (err) {
         console.error("Error de autenticación:", err);
+        if (err.code === "emision_deshabilitada") {
+          setSuspensionMessage(err.message);
+          return;
+        }
         setError(err.message || "Credenciales incorrectas. Verifica tu correo y contraseña.");
       }
     });
@@ -404,6 +409,37 @@ export default function LoginPage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-100 via-blue-50 to-slate-100 p-4 md:p-8">
+      {suspensionMessage && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm" role="presentation">
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="suspension-title"
+            aria-describedby="suspension-description"
+            className="w-full max-w-lg rounded-2xl border border-red-100 bg-white p-6 shadow-2xl sm:p-8"
+          >
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-red-100 text-red-600">
+              <svg className="h-7 w-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v4m0 4h.01M10.3 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.7 3.86a2 2 0 0 0-3.4 0Z" />
+              </svg>
+            </div>
+            <h2 id="suspension-title" className="mt-5 text-center text-xl font-bold text-slate-900 sm:text-2xl">
+              Acceso temporalmente suspendido
+            </h2>
+            <p id="suspension-description" className="mt-3 text-center text-base leading-7 text-slate-600">
+              {suspensionMessage}
+            </p>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setSuspensionMessage("")}
+              className="mt-7 w-full rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+            >
+              Entendido
+            </button>
+          </section>
+        </div>
+      )}
       <div
         className="flex w-full max-w-5xl flex-col-reverse overflow-hidden rounded-2xl bg-white shadow-2xl md:flex-row"
         style={{ animation: "fadeInUp 0.5s cubic-bezier(0.4, 0, 0.2, 1)" }}
