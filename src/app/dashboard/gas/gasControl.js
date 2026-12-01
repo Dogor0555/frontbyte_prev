@@ -491,7 +491,6 @@ function SaleForm({ configurations, journeyId, subsidyAmount, onSaved }) {
         setCustomers([
           ...(result.clientes || []).map((item) => ({ ...item, source: "formal" })),
           ...(result.clientesRapidos || []).map((item) => ({ ...item, source: "quick" })),
-          ...(result.ubicaciones || []).map((item) => ({ ...item, source: "gps" })),
         ]);
       } catch {
         setCustomers([]);
@@ -1390,7 +1389,7 @@ function AdminCustomerLocations() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-xl font-black text-slate-900">Ubicaciones de clientes</h2>
-            <p className="text-sm text-slate-500">Administre las ubicaciones registradas para que los vendedores abran Google Maps o Waze.</p>
+            <p className="text-sm text-slate-500">Administre las ubicaciones registradas para que los vendedores abran Google Maps o Waze. El catálogo oficial de clientes se consulta aparte; aquí solo se guardan sus ubicaciones.</p>
           </div>
           <button type="button" onClick={startNew} className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-3 text-sm font-bold text-white hover:bg-blue-700"><FaPlus /> Nueva ubicación</button>
         </div>
