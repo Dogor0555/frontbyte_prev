@@ -5,8 +5,11 @@ import ExcelJS from "exceljs";
 import {
   FaCheck,
   FaClipboardCheck,
+  FaEdit,
   FaFileExcel,
   FaGasPump,
+  FaHandHoldingUsd,
+  FaMapMarkerAlt,
   FaMoneyBillWave,
   FaPlus,
   FaReceipt,
@@ -25,6 +28,9 @@ const emptySale = {
   cliente_nombre: "",
   cliente_telefono: "",
   cliente_ubicacion: "",
+  cliente_maps_url: "",
+  cliente_latitud: "",
+  cliente_longitud: "",
   idcliente: "",
   cliente_rapido_id: "",
   guardar_cliente: true,
@@ -56,12 +62,34 @@ const todayInElSalvador = () => {
 const formatDate = (value) =>
   value ? new Intl.DateTimeFormat("es-SV", { dateStyle: "medium" }).format(new Date(`${value}T12:00:00`)) : "";
 
+const buildLocationLinks = ({ maps_url, latitud, longitud, direccion, nombre }) => {
+  const latitude = String(latitud ?? "").trim();
+  const longitude = String(longitud ?? "").trim();
+  const hasCoordinates = latitude !== "" && longitude !== "";
+  const address = String(direccion || "").trim();
+  const label = address || String(nombre || "").trim();
+  const google = maps_url
+    || (hasCoordinates
+      ? `https://www.google.com/maps/search/?api=1&query=${latitude},${longitude}`
+      : label
+        ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(label)}`
+        : "");
+  const waze = hasCoordinates
+    ? `https://waze.com/ul?ll=${latitude},${longitude}&navigate=yes`
+    : address
+      ? `https://waze.com/ul?q=${encodeURIComponent(address)}`
+      : "";
+  return { google, waze };
+};
+
 const api = async (path, options = {}) => {
   const response = await fetch(`${API_BASE_URL}/gas${path}`, {
     credentials: "include",
     ...options,
     headers: {
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.body && !(options.body instanceof FormData)
+        ? { "Content-Type": "application/json" }
+        : {}),
       ...options.headers,
     },
   });
@@ -161,6 +189,118 @@ const downloadSalesReportExcel = async (report, filters) => {
 
   addReportSheet("Ventas cobradas", "REPORTE DE VENTAS COBRADAS", report.ventas || [], report.resumen?.ventas);
   addReportSheet("Ventas al crédito", "REPORTE DE VENTAS AL CRÉDITO", report.creditos || [], report.resumen?.creditos);
+
+  const addLoansSheet = () => {
+    const sheet = workbook.addWorksheet("Tambos prestados");
+    sheet.columns = [
+      { header: "Fecha préstamo", key: "fecha", width: 16 },
+      { header: "Cliente", key: "cliente_nombre", width: 34 },
+      { header: "Teléfono", key: "cliente_telefono", width: 18 },
+      { header: "Presentación", key: "presentacion", width: 14 },
+      { header: "Prestados", key: "cantidad_original", width: 10 },
+      { header: "Pendientes", key: "cantidad_pendiente", width: 12 },
+      { header: "Precio tambo", key: "precio_unitario", width: 14 },
+      { header: "Total pendiente", key: "monto_pendiente", width: 16 },
+      { header: "Abonado", key: "monto_abonado", width: 14 },
+      { header: "Saldo", key: "saldo", width: 14 },
+      { header: "Estado", key: "estado", width: 14 },
+      { header: "Vendedor", key: "vendedor", width: 30 },
+    ];
+    sheet.mergeCells("A1:L1");
+    sheet.getCell("A1").value = "TAMBOS PRESTADOS";
+    sheet.getCell("A1").font = { bold: true, size: 16, color: { argb: "FFFFFFFF" } };
+    sheet.getCell("A1").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF6D28D9" } };
+    sheet.getRow(1).height = 28;
+    sheet.mergeCells("A2:L2");
+    sheet.getCell("A2").value = `Período: ${filters.fechaInicio} al ${filters.fechaFin}`;
+    sheet.getCell("A2").font = { italic: true, color: { argb: "FF4B5563" } };
+    sheet.getRow(4).values = sheet.columns.map((column) => column.header);
+    sheet.getRow(4).font = { bold: true, color: { argb: "FFFFFFFF" } };
+    sheet.getRow(4).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF5B21B6" } };
+    sheet.getRow(4).alignment = { vertical: "middle", wrapText: true };
+    (report.prestamos || []).forEach((loan) => sheet.addRow({
+      fecha: loan.fecha ? String(loan.fecha).slice(0, 10) : "",
+      cliente_nombre: loan.cliente_nombre,
+      cliente_telefono: loan.cliente_telefono || "",
+      presentacion: formatPresentation(loan.presentacion),
+      cantidad_original: Number(loan.cantidad_original || 0),
+      cantidad_pendiente: Number(loan.cantidad_pendiente || 0),
+      precio_unitario: Number(loan.precio_unitario || 0),
+      monto_pendiente: Number(loan.monto_pendiente || 0),
+      monto_abonado: Number(loan.monto_abonado || 0),
+      saldo: Number(loan.saldo || 0),
+      estado: loan.estado,
+      vendedor: loan.vendedor?.nombre || "",
+    }));
+    const rows = report.prestamos || [];
+    rows.forEach((_, index) => {
+      const sheetRow = sheet.getRow(5 + index);
+      for (const column of ["G", "H", "I", "J"]) sheet.getCell(`${column}${5 + index}`).numFmt = '"$"#,##0.00';
+      sheetRow.alignment = { vertical: "top", wrapText: true };
+    });
+    const totalRow = Math.max(5, 5 + rows.length);
+    sheet.getCell(`E${totalRow}`).value = "TOTALES";
+    sheet.getCell(`E${totalRow}`).font = { bold: true };
+    sheet.getCell(`F${totalRow}`).value = rows.reduce((sum, loan) => sum + Number(loan.cantidad_pendiente || 0), 0);
+    sheet.getCell(`H${totalRow}`).value = rows.reduce((sum, loan) => sum + Number(loan.monto_pendiente || 0), 0);
+    sheet.getCell(`I${totalRow}`).value = rows.reduce((sum, loan) => sum + Number(loan.monto_abonado || 0), 0);
+    sheet.getCell(`J${totalRow}`).value = Number(report.resumen?.tambos?.montoPendiente || 0);
+    for (const column of ["H", "I", "J"]) {
+      sheet.getCell(`${column}${totalRow}`).numFmt = '"$"#,##0.00';
+      sheet.getCell(`${column}${totalRow}`).font = { bold: true };
+    }
+    sheet.autoFilter = { from: "A4", to: `L${Math.max(4, 4 + rows.length)}` };
+    sheet.views = [{ state: "frozen", ySplit: 4 }];
+  };
+
+  const addPaymentsSheet = () => {
+    const sheet = workbook.addWorksheet("Abonos de tambos");
+    sheet.columns = [
+      { header: "Fecha", key: "fecha", width: 16 },
+      { header: "Cliente", key: "cliente_nombre", width: 34 },
+      { header: "Teléfono", key: "cliente_telefono", width: 18 },
+      { header: "Presentación", key: "presentacion", width: 14 },
+      { header: "Monto abonado", key: "monto", width: 16 },
+      { header: "Vendedor", key: "vendedor", width: 30 },
+      { header: "Observación", key: "observacion", width: 44 },
+    ];
+    sheet.mergeCells("A1:G1");
+    sheet.getCell("A1").value = "ABONOS DE TAMBOS";
+    sheet.getCell("A1").font = { bold: true, size: 16, color: { argb: "FFFFFFFF" } };
+    sheet.getCell("A1").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF7C3AED" } };
+    sheet.getRow(1).height = 28;
+    sheet.mergeCells("A2:G2");
+    sheet.getCell("A2").value = `Período: ${filters.fechaInicio} al ${filters.fechaFin}`;
+    sheet.getCell("A2").font = { italic: true, color: { argb: "FF4B5563" } };
+    sheet.getRow(4).values = sheet.columns.map((column) => column.header);
+    sheet.getRow(4).font = { bold: true, color: { argb: "FFFFFFFF" } };
+    sheet.getRow(4).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF4C1D95" } };
+    sheet.getRow(4).alignment = { vertical: "middle", wrapText: true };
+    (report.abonos || []).forEach((payment) => sheet.addRow({
+      fecha: payment.fecha ? String(payment.fecha).slice(0, 10) : "",
+      cliente_nombre: payment.cliente_nombre,
+      cliente_telefono: payment.cliente_telefono || "",
+      presentacion: payment.presentacion ? formatPresentation(payment.presentacion) : "",
+      monto: Number(payment.monto || 0),
+      vendedor: payment.vendedor?.nombre || "",
+      observacion: payment.observacion || "",
+    }));
+    (report.abonos || []).forEach((_, index) => {
+      sheet.getCell(`E${5 + index}`).numFmt = '"$"#,##0.00';
+      sheet.getRow(5 + index).alignment = { vertical: "top", wrapText: true };
+    });
+    const totalRow = Math.max(5, 5 + (report.abonos || []).length);
+    sheet.getCell(`D${totalRow}`).value = "TOTAL";
+    sheet.getCell(`D${totalRow}`).font = { bold: true };
+    sheet.getCell(`E${totalRow}`).value = Number(report.resumen?.tambos?.totalAbonado || 0);
+    sheet.getCell(`E${totalRow}`).numFmt = '"$"#,##0.00';
+    sheet.getCell(`E${totalRow}`).font = { bold: true };
+    sheet.autoFilter = { from: "A4", to: `G${Math.max(4, 4 + (report.abonos || []).length)}` };
+    sheet.views = [{ state: "frozen", ySplit: 4 }];
+  };
+
+  addLoansSheet();
+  addPaymentsSheet();
   const buffer = await workbook.xlsx.writeBuffer();
   const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   const url = URL.createObjectURL(blob);
@@ -179,6 +319,7 @@ function Stat({ label, value, tone = "blue" }) {
     amber: "border-blue-200 bg-blue-50 text-blue-950",
     emerald: "border-emerald-200 bg-emerald-50 text-emerald-950",
     rose: "border-rose-200 bg-rose-50 text-rose-950",
+    violet: "border-violet-200 bg-violet-50 text-violet-950",
   };
   return (
     <div className={`min-w-0 rounded-xl border p-3 sm:p-4 ${tones[tone]}`}>
@@ -194,6 +335,9 @@ function StatusBadge({ status }) {
     ENVIADA: "bg-blue-100 text-blue-800",
     CERRADA: "bg-slate-200 text-slate-700",
     PENDIENTE: "bg-blue-100 text-blue-800",
+    PARCIAL: "bg-violet-100 text-violet-800",
+    COBRADO: "bg-emerald-100 text-emerald-800",
+    DEVUELTO: "bg-slate-200 text-slate-700",
     APROBADO: "bg-emerald-100 text-emerald-800",
     RECHAZADO: "bg-rose-100 text-rose-800",
   };
@@ -259,14 +403,22 @@ function ProductConfiguration({ context, onSaved }) {
 
 function OperationalConfiguration({ context, onSaved }) {
   const [subsidyAmount, setSubsidyAmount] = useState(String(context.settings?.monto_subsidio ?? 8.04));
+  const [tamboTariffs, setTamboTariffs] = useState({
+    "35_LB": String(context.settings?.precio_tambo_35 ?? 0),
+    "25_LB": String(context.settings?.precio_tambo_25 ?? 0),
+  });
   const [balances, setBalances] = useState(
     Object.fromEntries((context.sellerBalances || []).map((item) => [item.idempleado, String(item.saldo_inicial)]))
   );
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
-    if (Number(subsidyAmount) < 0 || Object.values(balances).some((value) => value === "" || Number(value) < 0)) {
-      return addToast("Ingrese montos válidos para el subsidio y los vendedores", "error");
+    if (
+      Number(subsidyAmount) < 0
+      || Object.values(tamboTariffs).some((value) => value === "" || Number(value) < 0)
+      || Object.values(balances).some((value) => value === "" || Number(value) < 0)
+    ) {
+      return addToast("Ingrese montos válidos para subsidio, tambos y vendedores", "error");
     }
     setSaving(true);
     try {
@@ -274,6 +426,8 @@ function OperationalConfiguration({ context, onSaved }) {
         method: "PUT",
         body: JSON.stringify({
           monto_subsidio: Number(subsidyAmount),
+          precio_tambo_35: Number(tamboTariffs["35_LB"]),
+          precio_tambo_25: Number(tamboTariffs["25_LB"]),
           saldos_vendedores: (context.sellerBalances || []).map((seller) => ({
             idempleado: seller.idempleado,
             saldo_inicial: Number(balances[seller.idempleado] || 0),
@@ -295,11 +449,23 @@ function OperationalConfiguration({ context, onSaved }) {
         <span className="rounded-lg bg-gradient-to-br from-blue-500 to-blue-700 p-3 text-white shadow-md"><FaMoneyBillWave /></span>
         <div><h2 className="font-black text-slate-900">Montos fijos diarios</h2><p className="text-sm text-slate-500">Se aplican automáticamente al iniciar una nueva jornada.</p></div>
       </div>
-      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(220px,0.7fr)_1.3fr]">
+      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(190px,0.6fr)_minmax(210px,0.7fr)_1.3fr]">
         <label className="text-sm font-bold text-slate-700">Subsidio fijo por venta
           <div className="mt-1 flex items-center rounded-xl border border-slate-300 bg-white px-3"><span className="font-black text-slate-500">$</span><input type="number" min="0" step="0.01" value={subsidyAmount} onChange={(event) => setSubsidyAmount(event.target.value)} className="min-w-0 flex-1 border-0 px-2 py-3 outline-none" /></div>
           <span className="mt-1 block text-xs font-normal text-slate-500">Valor inicial recomendado: $8.04.</span>
         </label>
+        <div>
+          <p className="text-sm font-bold text-slate-700">Precio por tambo prestado</p>
+          <div className="mt-1 grid gap-2 sm:grid-cols-2">
+            {["35_LB", "25_LB"].map((presentation) => (
+              <label key={presentation} className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-semibold text-slate-700">
+                <span className="block">{presentation === "35_LB" ? "35 lb" : "25 lb"}</span>
+                <div className="mt-2 flex items-center rounded-lg border bg-white px-2"><span className="font-black text-slate-400">$</span><input type="number" min="0" step="0.01" inputMode="decimal" value={tamboTariffs[presentation]} onChange={(event) => setTamboTariffs((previous) => ({ ...previous, [presentation]: event.target.value }))} className="min-w-0 flex-1 border-0 px-2 py-2 outline-none" /></div>
+              </label>
+            ))}
+          </div>
+          <span className="mt-1 block text-xs font-normal text-slate-500">Se usa para calcular el saldo de los tambos prestados.</span>
+        </div>
         <div><p className="text-sm font-bold text-slate-700">Saldo inicial fijo por vendedor</p><div className="mt-1 grid gap-2 sm:grid-cols-2">{(context.sellerBalances || []).map((seller) => <label key={seller.idempleado} className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-semibold text-slate-700"><span className="block truncate">{seller.nombre}</span><div className="mt-2 flex items-center rounded-lg border bg-white px-2"><span className="font-black text-slate-400">$</span><input type="number" min="0" step="0.01" value={balances[seller.idempleado] ?? ""} onChange={(event) => setBalances((previous) => ({ ...previous, [seller.idempleado]: event.target.value }))} className="min-w-0 flex-1 border-0 px-2 py-2 outline-none" /></div></label>)}{!context.sellerBalances?.length && <p className="text-sm text-slate-500">No hay vendedores activos en esta sucursal.</p>}</div></div>
       </div>
       <button onClick={save} disabled={saving || !context.sellerBalances?.length} className="mt-5 w-full rounded-lg bg-blue-600 px-5 py-3 font-bold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto">{saving ? "Guardando..." : "Guardar montos fijos"}</button>
@@ -325,6 +491,7 @@ function SaleForm({ configurations, journeyId, subsidyAmount, onSaved }) {
         setCustomers([
           ...(result.clientes || []).map((item) => ({ ...item, source: "formal" })),
           ...(result.clientesRapidos || []).map((item) => ({ ...item, source: "quick" })),
+          ...(result.ubicaciones || []).map((item) => ({ ...item, source: "gps" })),
         ]);
       } catch {
         setCustomers([]);
@@ -380,11 +547,22 @@ function SaleForm({ configurations, journeyId, subsidyAmount, onSaved }) {
       cliente_rapido_id: customer.source === "quick" ? customer.id : "",
       cliente_nombre: customer.nombre,
       cliente_telefono: customer.telefono || "",
-      cliente_ubicacion: customer.complemento || customer.ubicacion || "",
+      cliente_ubicacion: customer.direccion || customer.complemento || customer.ubicacion || "",
+      cliente_maps_url: customer.maps_url || "",
+      cliente_latitud: customer.latitud ?? "",
+      cliente_longitud: customer.longitud ?? "",
       guardar_cliente: false,
     }));
     setCustomers([]);
   };
+
+  const locationLinks = buildLocationLinks({
+    maps_url: form.cliente_maps_url,
+    latitud: form.cliente_latitud,
+    longitud: form.cliente_longitud,
+    direccion: form.cliente_ubicacion,
+    nombre: form.cliente_nombre,
+  });
 
   const save = async (event) => {
     event.preventDefault();
@@ -452,18 +630,24 @@ function SaleForm({ configurations, journeyId, subsidyAmount, onSaved }) {
           Cliente obligatorio
           <input
             required
+            autoComplete="off"
+            autoCapitalize="words"
+            enterKeyHint="next"
             value={form.cliente_nombre}
-            onChange={(event) => setForm((previous) => ({ ...previous, cliente_nombre: event.target.value, idcliente: "", cliente_rapido_id: "" }))}
+            onChange={(event) => setForm((previous) => ({ ...previous, cliente_nombre: event.target.value, idcliente: "", cliente_rapido_id: "", cliente_maps_url: "", cliente_latitud: "", cliente_longitud: "" }))}
             placeholder="Nombre del cliente"
-            className="mt-1 w-full min-w-0 rounded-lg border border-gray-300 px-3 py-3 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+            className="mt-1 w-full min-w-0 rounded-lg border border-gray-300 px-3 py-3 text-base outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
           />
           {(customers.length > 0 || searching) && (
             <div className="absolute z-20 mt-1 max-h-52 w-full max-w-md overflow-auto rounded-xl border bg-white p-1 shadow-xl">
               {searching && <p className="p-3 text-sm text-slate-500">Buscando...</p>}
               {customers.map((customer) => (
-                <button key={`${customer.source}-${customer.idcliente || customer.id}`} type="button" onClick={() => selectCustomer(customer)} className="block w-full rounded-lg p-3 text-left hover:bg-blue-50">
-                  <span className="block font-semibold">{customer.nombre}</span>
-                  <span className="text-xs text-slate-500">{customer.telefono || "Sin teléfono"}</span>
+                <button key={`${customer.source}-${customer.idcliente || customer.id}`} type="button" onClick={() => selectCustomer(customer)} className="flex w-full items-start justify-between gap-2 rounded-lg p-3 text-left hover:bg-blue-50">
+                  <span className="min-w-0">
+                    <span className="block truncate font-semibold">{customer.nombre}{customer.codigo ? ` · ${customer.codigo}` : ""}</span>
+                    <span className="block truncate text-xs text-slate-500">{customer.telefono || "Sin teléfono"}{customer.direccion ? ` · ${customer.direccion}` : ""}</span>
+                  </span>
+                  {(customer.maps_url || customer.latitud) && <FaMapMarkerAlt className="mt-1 shrink-0 text-emerald-600" title="Tiene ubicación" />}
                 </button>
               ))}
             </div>
@@ -471,13 +655,20 @@ function SaleForm({ configurations, journeyId, subsidyAmount, onSaved }) {
         </label>
         <label className="text-sm font-semibold text-slate-700">
           Teléfono
-          <input value={form.cliente_telefono} onChange={(event) => setForm((previous) => ({ ...previous, cliente_telefono: event.target.value }))} className="mt-1 w-full min-w-0 rounded-lg border border-gray-300 px-3 py-3 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500" />
+          <input type="tel" inputMode="tel" autoComplete="tel" value={form.cliente_telefono} onChange={(event) => setForm((previous) => ({ ...previous, cliente_telefono: event.target.value }))} className="mt-1 w-full min-w-0 rounded-lg border border-gray-300 px-3 py-3 text-base outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500" />
         </label>
         <label className="text-sm font-semibold text-slate-700">
           Local o caserío
-          <input value={form.cliente_ubicacion} onChange={(event) => setForm((previous) => ({ ...previous, cliente_ubicacion: event.target.value }))} className="mt-1 w-full min-w-0 rounded-lg border border-gray-300 px-3 py-3 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500" />
+          <input value={form.cliente_ubicacion} onChange={(event) => setForm((previous) => ({ ...previous, cliente_ubicacion: event.target.value }))} className="mt-1 w-full min-w-0 rounded-lg border border-gray-300 px-3 py-3 text-base outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500" />
         </label>
       </div>
+      {(form.cliente_maps_url || form.cliente_latitud || form.cliente_ubicacion) && locationLinks.google && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-blue-200 bg-white p-3">
+          <span className="flex w-full items-center gap-2 text-sm font-bold text-blue-950 sm:mr-auto sm:w-auto"><FaMapMarkerAlt /> Ver ubicación del cliente</span>
+          <a href={locationLinks.google} target="_blank" rel="noopener noreferrer" className="flex-1 rounded-lg bg-blue-600 px-3 py-3 text-center text-sm font-bold text-white hover:bg-blue-700 sm:flex-none">Google Maps</a>
+          {locationLinks.waze && <a href={locationLinks.waze} target="_blank" rel="noopener noreferrer" className="flex-1 rounded-lg bg-emerald-600 px-3 py-3 text-center text-sm font-bold text-white hover:bg-emerald-700 sm:flex-none">Waze</a>}
+        </div>
+      )}
       {!form.idcliente && !form.cliente_rapido_id && (
         <label className="flex items-center gap-2 text-sm text-slate-600">
           <input type="checkbox" checked={form.guardar_cliente} onChange={(event) => setForm((previous) => ({ ...previous, guardar_cliente: event.target.checked }))} />
@@ -496,14 +687,14 @@ function SaleForm({ configurations, journeyId, subsidyAmount, onSaved }) {
               </div>
               <p className="font-bold text-slate-700">{currency(Number(row.values.cantidad || 0) * Number(row.values.precio_unitario || 0))}</p>
             </div>
-            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <label className="text-xs font-semibold text-slate-600">Cantidad
                 <input type="number" min="0" step="1" value={row.values.cantidad || ""} onChange={(event) => updateDetail(row.presentacion, "cantidad", event.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-base" />
               </label>
               <label className="text-xs font-semibold text-slate-600">Precio unitario
                 <input type="number" min="0" step="0.01" value={row.values.precio_unitario || ""} onChange={(event) => updateDetail(row.presentacion, "precio_unitario", event.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-base" />
               </label>
-              <label className="col-span-1 text-xs font-semibold text-slate-600 sm:col-span-2">Manejo del envase
+              <label className="col-span-2 text-xs font-semibold text-slate-600">Manejo del envase
                 <select value={row.values.manejo_envase || "INTERCAMBIO"} onChange={(event) => updateDetail(row.presentacion, "manejo_envase", event.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-base">
                   <option value="INTERCAMBIO">Entregó vacío</option>
                   <option value="PRESTAMO">Cilindro prestado</option>
@@ -528,7 +719,7 @@ function SaleForm({ configurations, journeyId, subsidyAmount, onSaved }) {
 
       <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <label className="text-sm font-semibold text-slate-700">Tipo de venta
-          <select value={form.tipo_venta} onChange={(event) => { const type = event.target.value; const usesSubsidy = ["SUBSIDIO", "MIXTA"].includes(type); setForm((previous) => ({ ...previous, tipo_venta: type, monto_subsidio: usesSubsidy ? String(subsidyAmount || 0) : "0" })); }} className="mt-1 w-full rounded-xl border px-3 py-3">
+          <select value={form.tipo_venta} onChange={(event) => { const type = event.target.value; const usesSubsidy = ["SUBSIDIO", "MIXTA"].includes(type); setForm((previous) => ({ ...previous, tipo_venta: type, monto_subsidio: usesSubsidy ? String(subsidyAmount || 0) : "0" })); }} className="mt-1 w-full rounded-xl border px-3 py-3 text-base">
             <option value="NORMAL">Normal</option>
             <option value="SUBSIDIO">Subsidio</option>
             <option value="CREDITO">Crédito</option>
@@ -536,22 +727,22 @@ function SaleForm({ configurations, journeyId, subsidyAmount, onSaved }) {
           </select>
         </label>
         <label className="text-sm font-semibold text-slate-700">Efectivo recibido
-          <input type="number" min="0" step="0.01" value={form.efectivo_recibido} onChange={(event) => setForm((previous) => ({ ...previous, efectivo_recibido: event.target.value }))} className="mt-1 w-full rounded-xl border px-3 py-3" />
+          <input type="number" inputMode="decimal" min="0" step="0.01" value={form.efectivo_recibido} onChange={(event) => setForm((previous) => ({ ...previous, efectivo_recibido: event.target.value }))} className="mt-1 w-full rounded-xl border px-3 py-3 text-base" />
         </label>
         <label className="text-sm font-semibold text-slate-700">Monto de subsidio
-          <input type="number" readOnly value={form.monto_subsidio} className="mt-1 w-full rounded-xl border bg-slate-100 px-3 py-3 text-slate-600" />
+          <input type="number" readOnly value={form.monto_subsidio} className="mt-1 w-full rounded-xl border bg-slate-100 px-3 py-3 text-base text-slate-600" />
         </label>
         <label className="text-sm font-semibold text-slate-700">Monto a crédito
-          <input type="number" min="0" step="0.01" value={form.monto_credito} onChange={(event) => setForm((previous) => ({ ...previous, monto_credito: event.target.value }))} className="mt-1 w-full rounded-xl border px-3 py-3" />
+          <input type="number" inputMode="decimal" min="0" step="0.01" value={form.monto_credito} onChange={(event) => setForm((previous) => ({ ...previous, monto_credito: event.target.value }))} className="mt-1 w-full rounded-xl border px-3 py-3 text-base" />
         </label>
       </div>
       {Number(form.monto_subsidio) > 0 && (
         <label className="block text-sm font-semibold text-slate-700">Referencia del subsidio
-          <input value={form.referencia_subsidio} onChange={(event) => setForm((previous) => ({ ...previous, referencia_subsidio: event.target.value }))} className="mt-1 w-full rounded-xl border px-3 py-3" />
+          <input value={form.referencia_subsidio} onChange={(event) => setForm((previous) => ({ ...previous, referencia_subsidio: event.target.value }))} className="mt-1 w-full rounded-xl border px-3 py-3 text-base" />
         </label>
       )}
       <label className="block text-sm font-semibold text-slate-700">Observación
-        <textarea value={form.observacion} onChange={(event) => setForm((previous) => ({ ...previous, observacion: event.target.value }))} className="mt-1 w-full rounded-xl border px-3 py-3" rows="2" />
+        <textarea value={form.observacion} onChange={(event) => setForm((previous) => ({ ...previous, observacion: event.target.value }))} className="mt-1 w-full rounded-xl border px-3 py-3 text-base" rows="2" />
       </label>
 
       <div className="flex flex-col gap-3 rounded-xl bg-blue-600 p-4 text-white sm:flex-row sm:items-center sm:justify-between">
@@ -579,13 +770,139 @@ function ExpenseForm({ journeyId, onSaved }) {
     <form onSubmit={save} className="rounded-2xl border border-gray-100 bg-white p-4 shadow-md sm:p-5">
       <h2 className="mb-4 flex items-center gap-2 font-black text-slate-900"><FaReceipt className="text-blue-600" /> Registrar gasto</h2>
       <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        <select value={form.categoria} onChange={(event) => setForm((previous) => ({ ...previous, categoria: event.target.value, concepto: event.target.value === "COMBUSTIBLE" ? "Combustible" : event.target.value === "LLENADO_GAS" ? "Llenado de gas" : "" }))} className="rounded-xl border px-3 py-3">
+        <select value={form.categoria} onChange={(event) => setForm((previous) => ({ ...previous, categoria: event.target.value, concepto: event.target.value === "COMBUSTIBLE" ? "Combustible" : event.target.value === "LLENADO_GAS" ? "Llenado de gas" : "" }))} className="rounded-xl border px-3 py-3 text-base">
           <option value="COMBUSTIBLE">Combustible</option><option value="LLENADO_GAS">Llenado de gas</option><option value="OTRO">Otro</option>
         </select>
-        <input value={form.concepto} onChange={(event) => setForm((previous) => ({ ...previous, concepto: event.target.value }))} placeholder="Concepto" className="rounded-xl border px-3 py-3" />
-        <div className="flex min-w-0 gap-2"><input type="number" min="0.01" step="0.01" value={form.valor} onChange={(event) => setForm((previous) => ({ ...previous, valor: event.target.value }))} placeholder="Valor" className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-3" /><button aria-label="Registrar gasto" className="shrink-0 rounded-lg bg-blue-600 px-4 text-white hover:bg-blue-700"><FaPlus /></button></div>
+        <input value={form.concepto} onChange={(event) => setForm((previous) => ({ ...previous, concepto: event.target.value }))} placeholder="Concepto" className="rounded-xl border px-3 py-3 text-base" />
+        <div className="flex min-w-0 gap-2"><input type="number" inputMode="decimal" min="0.01" step="0.01" value={form.valor} onChange={(event) => setForm((previous) => ({ ...previous, valor: event.target.value }))} placeholder="Valor" className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-3 text-base" /><button aria-label="Registrar gasto" className="shrink-0 rounded-lg bg-blue-600 px-5 text-base text-white hover:bg-blue-700"><FaPlus /></button></div>
       </div>
     </form>
+  );
+}
+
+function TamboPayments({ journeyId, abonos = [], onSaved }) {
+  const [query, setQuery] = useState("");
+  const [loans, setLoans] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [selected, setSelected] = useState(null);
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (query.trim().length < 2) {
+      setLoans([]);
+      return;
+    }
+    let active = true;
+    const timeout = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const result = await api(`/prestamos-pendientes?q=${encodeURIComponent(query)}`);
+        if (active) setLoans(result.prestamos || []);
+      } catch {
+        if (active) setLoans([]);
+      } finally {
+        if (active) setSearching(false);
+      }
+    }, 300);
+    return () => { active = false; clearTimeout(timeout); };
+  }, [query]);
+
+  const select = (loan) => {
+    setSelected(loan);
+    setAmount(String(loan.saldo || ""));
+  };
+
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!selected) return;
+    setSaving(true);
+    try {
+      await api(`/jornadas/${journeyId}/abonos`, {
+        method: "POST",
+        body: JSON.stringify({ prestamo_id: selected.id, monto: Number(amount), observacion: note }),
+      });
+      addToast("Abono registrado", "success");
+      setSelected(null);
+      setAmount("");
+      setNote("");
+      setQuery("");
+      setLoans([]);
+      await onSaved();
+    } catch (error) {
+      addToast(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="rounded-2xl border border-violet-100 bg-white p-4 shadow-md sm:p-5">
+      <div className="flex items-start gap-3">
+        <span className="rounded-xl bg-violet-100 p-3 text-violet-700"><FaHandHoldingUsd /></span>
+        <div>
+          <h2 className="text-xl font-bold text-gray-800">Abonos de tambos</h2>
+          <p className="text-sm text-gray-600">Registre el dinero que el cliente paga por tambos pendientes, aunque hoy no compre gas.</p>
+        </div>
+      </div>
+      {abonos.length > 0 && (
+        <div className="mt-4 space-y-2">
+          <p className="text-sm font-black text-slate-700">Abonos de hoy</p>
+          {abonos.map((item) => (
+            <div key={item.id} className="flex items-center justify-between gap-3 rounded-xl border border-violet-100 bg-violet-50 p-3">
+              <div className="min-w-0">
+                <p className="break-words font-bold text-slate-900">{item.prestamo?.cliente_nombre || "Cliente"}</p>
+                <p className="text-xs text-slate-500">{item.prestamo?.presentacion ? formatPresentation(item.prestamo.presentacion) : ""}{item.observacion ? ` · ${item.observacion}` : ""}</p>
+              </div>
+              <p className="shrink-0 font-black text-violet-800">{currency(item.monto)}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="mt-4">
+        <label className="text-sm font-semibold text-slate-700">Buscar cliente con tambos pendientes
+          <input value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }} placeholder="Nombre o teléfono" className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-3 text-base outline-none focus:border-blue-500" />
+        </label>
+        {searching && <p className="mt-2 text-sm text-slate-500">Buscando...</p>}
+        {!searching && query.trim().length >= 2 && !loans.length && <p className="mt-2 text-sm text-slate-500">No hay tambos pendientes para ese cliente.</p>}
+        {loans.length > 0 && (
+          <div className="mt-2 space-y-2">
+            {loans.map((loan) => (
+              <button type="button" key={loan.id} onClick={() => select(loan)} className={`w-full rounded-xl border p-3 text-left ${selected?.id === loan.id ? "border-violet-500 bg-violet-50" : "border-slate-200 bg-white hover:bg-slate-50"}`}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="break-words font-bold text-slate-900">{loan.cliente_nombre}</p>
+                    <p className="text-xs text-slate-500">{loan.cliente_telefono || "Sin teléfono"} · {formatPresentation(loan.presentacion)} · {loan.cantidad_pendiente} pendiente(s)</p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="text-xs text-slate-500">Saldo</p>
+                    <p className="font-black text-violet-800">{currency(loan.saldo)}</p>
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {selected && (
+        <form onSubmit={submit} className="mt-4 rounded-2xl border border-violet-200 bg-violet-50 p-4">
+          <p className="font-bold text-violet-950">{selected.cliente_nombre} · saldo {currency(selected.saldo)}</p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="text-sm font-semibold text-slate-700">Monto del abono
+              <input type="number" min="0.01" step="0.01" inputMode="decimal" required value={amount} onChange={(event) => setAmount(event.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-3 text-base" />
+            </label>
+            <label className="text-sm font-semibold text-slate-700">Observación (opcional)
+              <input value={note} onChange={(event) => setNote(event.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-3 text-base" />
+            </label>
+          </div>
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+            <button type="submit" disabled={saving} className="w-full rounded-lg bg-violet-700 px-5 py-3 font-bold text-white hover:bg-violet-800 disabled:opacity-50 sm:w-auto">{saving ? "Guardando..." : "Registrar abono"}</button>
+            <button type="button" onClick={() => setSelected(null)} className="w-full rounded-lg border border-slate-300 bg-white px-5 py-3 font-bold text-slate-700 hover:bg-slate-50 sm:w-auto">Cancelar</button>
+          </div>
+        </form>
+      )}
+    </section>
   );
 }
 
@@ -645,30 +962,32 @@ function SellerView({ context }) {
           <div className="min-w-0 rounded-xl border border-gray-100 bg-gray-50 p-4 sm:min-w-64"><p className="text-xs font-semibold uppercase tracking-wider text-gray-500">Saldo inicial</p><p className="text-3xl font-black text-gray-800">{currency(journey.saldo_inicial)}</p>{!journey.saldo_registrado_por && <p className="mt-2 text-xs text-blue-700">Pendiente de la administración</p>}{journey.saldo_registrado_por && !journey.saldo_confirmado_at && <button onClick={confirmBalance} className="mt-3 w-full rounded-lg bg-blue-600 px-4 py-3 font-bold text-white transition-colors hover:bg-blue-700">Confirmar recibido</button>}{journey.saldo_confirmado_at && <p className="mt-2 flex items-center gap-2 text-xs text-emerald-700"><FaCheck /> Confirmado</p>}</div>
         </div>
       </section>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         <Stat label="35 lb" value={journey.totales.cilindros_35} />
         <Stat label="25 lb" value={journey.totales.cilindros_25} tone="amber" />
         <Stat label="Efectivo ventas" value={currency(journey.totales.efectivo_ventas)} tone="emerald" />
+        <Stat label="Abonos tambos" value={currency(journey.totales.efectivo_abonos)} tone="violet" />
         <Stat label="A entregar" value={currency(journey.totales.efectivo_esperado_preliminar)} tone="rose" />
       </div>
       {!context.configurations?.length && <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 font-semibold text-blue-800">La administración debe configurar los productos antes de registrar ventas.</div>}
       {canEdit && context.configurations?.length > 0 && <SaleForm configurations={context.configurations} journeyId={journey.id} subsidyAmount={context.settings?.monto_subsidio ?? 8.04} onSaved={load} />}
       {canEdit && <ExpenseForm journeyId={journey.id} onSaved={load} />}
+      {canEdit && <TamboPayments journeyId={journey.id} abonos={journey.abonos || []} onSaved={load} />}
 
       <div className="grid min-w-0 gap-4 lg:grid-cols-2 sm:gap-5">
         <section className="rounded-3xl border bg-white p-5 shadow-sm">
           <h2 className="mb-4 font-black text-slate-900">Ventas registradas</h2>
           <div className="space-y-3">
-            {(journey.ventas || []).map((sale) => <div key={sale.id} className={`rounded-2xl border p-4 ${sale.estado === "ANULADA" ? "opacity-50" : ""}`}><div className="flex items-start justify-between gap-3"><div><p className="font-bold text-slate-900">{sale.cliente_nombre}</p><p className="text-xs text-slate-500">{[sale.cliente_telefono, sale.cliente_ubicacion].filter(Boolean).join(" · ") || "Sin datos de contacto"}</p><p className="mt-1 text-xs text-slate-500">{sale.tipo_venta} · {sale.detalles?.map((detail) => `${detail.cantidad} de ${formatPresentation(detail.presentacion)}`).join(", ")}</p></div><p className="font-black">{currency(sale.total_venta)}</p></div>{canEdit && sale.estado === "ACTIVA" && <button onClick={() => cancelSale(sale.id)} className="mt-3 text-xs font-bold text-rose-600">Anular venta</button>}</div>)}
+            {(journey.ventas || []).map((sale) => <div key={sale.id} className={`rounded-2xl border p-4 ${sale.estado === "ANULADA" ? "opacity-50" : ""}`}><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="break-words font-bold text-slate-900">{sale.cliente_nombre}</p><p className="break-words text-xs text-slate-500">{[sale.cliente_telefono, sale.cliente_ubicacion].filter(Boolean).join(" · ") || "Sin datos de contacto"}</p><p className="mt-1 break-words text-xs text-slate-500">{sale.tipo_venta} · {sale.detalles?.map((detail) => `${detail.cantidad} de ${formatPresentation(detail.presentacion)}`).join(", ")}</p></div><p className="shrink-0 font-black">{currency(sale.total_venta)}</p></div>{canEdit && sale.estado === "ACTIVA" && <button onClick={() => cancelSale(sale.id)} className="mt-3 rounded-lg border border-rose-200 px-3 py-2 text-sm font-bold text-rose-600 hover:bg-rose-50">Anular venta</button>}</div>)}
             {!journey.ventas?.length && <p className="text-sm text-slate-500">Todavía no hay ventas.</p>}
           </div>
         </section>
         <section className="rounded-3xl border bg-white p-5 shadow-sm">
           <h2 className="mb-4 font-black text-slate-900">Gastos reportados</h2>
-          <div className="space-y-3">{(journey.gastos || []).map((expense) => <div key={expense.id} className="flex items-center justify-between rounded-2xl border p-4"><div><p className="font-bold">{expense.concepto}</p><StatusBadge status={expense.estado} /></div><div className="text-right"><p className="font-black">{currency(expense.valor)}</p>{canEdit && expense.estado === "PENDIENTE" && <button onClick={() => deleteExpense(expense.id)} className="mt-1 text-rose-600"><FaTrash /></button>}</div></div>)}</div>
+          <div className="space-y-3">{(journey.gastos || []).map((expense) => <div key={expense.id} className="flex items-center justify-between rounded-2xl border p-4"><div><p className="font-bold">{expense.concepto}</p><StatusBadge status={expense.estado} /></div><div className="text-right"><p className="font-black">{currency(expense.valor)}</p>{canEdit && expense.estado === "PENDIENTE" && <button onClick={() => deleteExpense(expense.id)} aria-label="Eliminar gasto" className="mt-1 rounded-lg border border-rose-200 p-2 text-rose-600 hover:bg-rose-50"><FaTrash /></button>}</div></div>)}</div>
         </section>
       </div>
-      {canEdit && <section className="rounded-2xl border border-blue-100 bg-white p-4 shadow-md sm:p-5"><h2 className="text-xl font-bold text-gray-800">Enviar corte del día</h2><p className="mt-1 text-sm text-gray-600">Cuente el efectivo físico que entregará a la administración.</p><div className="mt-4 flex min-w-0 flex-col gap-3 sm:flex-row"><input type="number" min="0" step="0.01" value={reportedCash} onChange={(event) => setReportedCash(event.target.value)} placeholder="Efectivo físico" className="w-full min-w-0 rounded-lg border border-gray-300 px-4 py-3 text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 sm:flex-1" /><button onClick={submit} className="w-full rounded-lg bg-blue-600 px-6 py-3 font-bold text-white transition-colors hover:bg-blue-700 sm:w-auto">Enviar a revisión</button></div></section>}
+      {canEdit && <section className="rounded-2xl border border-blue-100 bg-white p-4 shadow-md sm:p-5"><h2 className="text-xl font-bold text-gray-800">Enviar corte del día</h2><p className="mt-1 text-sm text-gray-600">Cuente el efectivo físico que entregará a la administración.</p><div className="mt-4 flex min-w-0 flex-col gap-3 sm:flex-row"><input type="number" inputMode="decimal" min="0" step="0.01" value={reportedCash} onChange={(event) => setReportedCash(event.target.value)} placeholder="Efectivo físico" className="w-full min-w-0 rounded-lg border border-gray-300 px-4 py-3 text-base text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 sm:flex-1" /><button onClick={submit} className="w-full rounded-lg bg-blue-600 px-6 py-3 font-bold text-white transition-colors hover:bg-blue-700 sm:w-auto">Enviar a revisión</button></div></section>}
       {journey.estado !== "ABIERTA" && <section className="rounded-2xl border border-gray-100 bg-white p-5 text-center shadow-md"><FaClipboardCheck className="mx-auto text-4xl text-emerald-600" /><h2 className="mt-3 text-xl font-bold text-gray-800">{journey.estado === "CERRADA" ? "Corte cerrado" : "Esperando revisión"}</h2><p className="mt-1 text-sm text-gray-600">Efectivo reportado: {currency(journey.ultimo_corte?.efectivo_reportado)}</p></section>}
     </div>
   );
@@ -686,7 +1005,7 @@ function AdminJourneyCard({ journey, onChanged }) {
   return (
     <article className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-blue-600">Vendedor</p><h3 className="text-xl font-black text-slate-900">{journey.vendedor?.nombre}</h3><p className="mt-1 text-xs font-semibold text-slate-500">{formatDate(journey.fecha)}</p></div><div className="flex flex-col items-end gap-2"><StatusBadge status={journey.estado} /><button onClick={() => downloadJourneyExcel(journey)} className="flex items-center gap-2 rounded-xl bg-emerald-100 px-3 py-2 text-xs font-black text-emerald-800"><FaFileExcel /> Exportar Excel</button></div></div>
-      <div className="mt-4 grid grid-cols-2 gap-3"><Stat label="35 lb" value={journey.totales.cilindros_35} /><Stat label="25 lb" value={journey.totales.cilindros_25} tone="amber" /><Stat label="Efectivo" value={currency(journey.totales.efectivo_ventas)} tone="emerald" /><Stat label="Esperado" value={currency(journey.totales.efectivo_esperado)} tone="rose" /></div>
+      <div className="mt-4 grid grid-cols-2 gap-3"><Stat label="35 lb" value={journey.totales.cilindros_35} /><Stat label="25 lb" value={journey.totales.cilindros_25} tone="amber" /><Stat label="Efectivo" value={currency(journey.totales.efectivo_ventas)} tone="emerald" /><Stat label="Abonos" value={currency(journey.totales.efectivo_abonos)} tone="violet" /><Stat label="Esperado" value={currency(journey.totales.efectivo_esperado)} tone="rose" /></div>
       <div className="mt-4 space-y-2">
         <p className="text-sm font-black text-slate-700">Ventas y clientes</p>
         {(journey.ventas || []).filter((sale) => sale.estado === "ACTIVA").map((sale) => (
@@ -708,6 +1027,7 @@ function AdminJourneyCard({ journey, onChanged }) {
       </div>
       {!journey.saldo_confirmado_at && journey.estado === "ABIERTA" && <div className="mt-4 rounded-2xl bg-blue-50 p-4"><p className="mb-2 text-sm font-bold text-blue-950">Saldo inicial entregado</p><div className="flex gap-2"><input type="number" min="0" step="0.01" value={balance} onChange={(event) => setBalance(event.target.value)} className="min-w-0 flex-1 rounded-xl border px-3 py-2" /><button onClick={setOpening} className="rounded-xl bg-blue-950 px-4 font-bold text-white">Registrar</button></div></div>}
       <div className="mt-4 space-y-2"><p className="text-sm font-black text-slate-700">Gastos</p>{(journey.gastos || []).map((expense) => <div key={expense.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3"><div><p className="text-sm font-bold">{expense.concepto} · {currency(expense.valor)}</p><StatusBadge status={expense.estado} /></div>{expense.estado === "PENDIENTE" && <div className="flex gap-2"><button onClick={() => review(expense, "APROBADO")} className="rounded-lg bg-emerald-100 p-2 text-emerald-700"><FaCheck /></button><button onClick={() => review(expense, "RECHAZADO")} className="rounded-lg bg-rose-100 p-2 text-rose-700"><FaTimes /></button></div>}</div>)}{!journey.gastos?.length && <p className="text-sm text-slate-400">Sin gastos reportados.</p>}</div>
+      {journey.abonos?.length > 0 && <div className="mt-4 space-y-2"><p className="text-sm font-black text-slate-700">Abonos de tambos</p>{journey.abonos.map((item) => <div key={item.id} className="flex items-center justify-between gap-3 rounded-xl border border-violet-100 bg-violet-50 p-3"><div className="min-w-0"><p className="break-words text-sm font-bold text-slate-900">{item.prestamo?.cliente_nombre || "Cliente"}</p><p className="text-xs text-slate-500">{item.prestamo?.presentacion ? formatPresentation(item.prestamo.presentacion) : ""}{item.observacion ? ` · ${item.observacion}` : ""}</p></div><p className="shrink-0 font-black text-violet-800">{currency(item.monto)}</p></div>)}</div>}
       {journey.estado === "ENVIADA" && <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4"><p className="font-bold text-gray-800">Recibir efectivo</p><p className="text-xs text-gray-600">Vendedor reportó {currency(journey.ultimo_corte?.efectivo_reportado)}</p><input type="number" min="0" step="0.01" value={received} onChange={(event) => setReceived(event.target.value)} placeholder="Efectivo recibido" className="mt-3 w-full rounded-lg border border-gray-300 px-3 py-3" /><textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Justificación si existe diferencia" className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-3" rows="2" /><button onClick={close} className="mt-2 w-full rounded-lg bg-blue-600 px-4 py-3 font-bold text-white hover:bg-blue-700">Recibir y cerrar</button></div>}
       {journey.estado === "CERRADA" && <div className="mt-4 rounded-2xl bg-slate-100 p-4"><p className="font-bold">Recibido: {currency(journey.ultimo_corte?.efectivo_recibido)}</p><p className={`text-sm font-bold ${Number(journey.ultimo_corte?.diferencia) < 0 ? "text-rose-600" : "text-emerald-700"}`}>Diferencia: {currency(journey.ultimo_corte?.diferencia)}</p><button onClick={reopen} className="mt-3 text-sm font-bold text-blue-700">Reabrir con autorización</button></div>}
     </article>
@@ -817,11 +1137,146 @@ function SalesReportSection({ title, description, rows, summary, credit = false 
   );
 }
 
+function LoansReportSection({ loans = [], summary = {} }) {
+  return (
+    <section className="overflow-hidden rounded-2xl border border-violet-100 bg-white shadow-md">
+      <div className="border-b border-violet-100 bg-violet-50 p-4 sm:p-5">
+        <h2 className="text-xl font-bold text-gray-800">Tambos prestados</h2>
+        <p className="text-sm text-gray-600">Clientes con tambos entregados, cantidades y saldo pendiente.</p>
+        <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold">
+          <span>{summary.prestamos || 0} préstamos</span>
+          <span>{summary.tambosPendientes || 0} tambos pendientes</span>
+          <span className="text-violet-800">Por cobrar: {currency(summary.montoPendiente)}</span>
+        </div>
+      </div>
+      {!loans.length ? <p className="p-8 text-center text-sm text-slate-500">No hay tambos prestados en este período.</p> : <>
+        <div className="hidden overflow-x-auto xl:block">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
+              <tr>
+                <th className="px-4 py-3">Fecha</th>
+                <th className="px-4 py-3">Cliente y teléfono</th>
+                <th className="px-4 py-3">Presentación</th>
+                <th className="px-4 py-3 text-right">Prestados</th>
+                <th className="px-4 py-3 text-right">Pendientes</th>
+                <th className="px-4 py-3 text-right">Total</th>
+                <th className="px-4 py-3 text-right">Abonado</th>
+                <th className="px-4 py-3 text-right">Saldo</th>
+                <th className="px-4 py-3">Estado</th>
+                <th className="px-4 py-3">Vendedor</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {loans.map((loan) => (
+                <tr key={loan.id}>
+                  <td className="whitespace-nowrap px-4 py-4 font-semibold">{loan.fecha ? formatDate(String(loan.fecha).slice(0, 10)) : ""}</td>
+                  <td className="px-4 py-4"><p className="font-black text-gray-900">{loan.cliente_nombre}</p><p className="text-xs text-gray-500">{loan.cliente_telefono || "Sin teléfono"}</p></td>
+                  <td className="px-4 py-4">{formatPresentation(loan.presentacion)}</td>
+                  <td className="px-4 py-4 text-right">{loan.cantidad_original}</td>
+                  <td className="px-4 py-4 text-right font-bold">{loan.cantidad_pendiente}</td>
+                  <td className="px-4 py-4 text-right">{currency(loan.monto_pendiente)}</td>
+                  <td className="px-4 py-4 text-right text-violet-700">{currency(loan.monto_abonado)}</td>
+                  <td className="px-4 py-4 text-right font-black">{currency(loan.saldo)}</td>
+                  <td className="px-4 py-4"><StatusBadge status={loan.estado} /></td>
+                  <td className="px-4 py-4 font-semibold">{loan.vendedor?.nombre || ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="divide-y xl:hidden">
+          {loans.map((loan) => (
+            <article key={loan.id} className="p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold uppercase text-violet-600">{loan.fecha ? formatDate(String(loan.fecha).slice(0, 10)) : ""}</p>
+                  <h3 className="break-words font-black text-slate-900">{loan.cliente_nombre}</h3>
+                  <p className="text-sm text-slate-500">{loan.cliente_telefono || "Sin teléfono"} · {formatPresentation(loan.presentacion)}</p>
+                </div>
+                <p className="shrink-0 text-lg font-black">{currency(loan.saldo)}</p>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                <p>Prestados: <strong>{loan.cantidad_original}</strong></p>
+                <p>Pendientes: <strong>{loan.cantidad_pendiente}</strong></p>
+                <p>Total: <strong>{currency(loan.monto_pendiente)}</strong></p>
+                <p>Abonado: <strong className="text-violet-700">{currency(loan.monto_abonado)}</strong></p>
+                <p>Estado: <StatusBadge status={loan.estado} /></p>
+                <p>Vendió: <strong>{loan.vendedor?.nombre || ""}</strong></p>
+              </div>
+            </article>
+          ))}
+        </div>
+      </>}
+    </section>
+  );
+}
+
+function TamboPaymentsReportSection({ payments = [], summary = {} }) {
+  return (
+    <section className="overflow-hidden rounded-2xl border border-violet-100 bg-white shadow-md">
+      <div className="border-b border-violet-100 bg-violet-50 p-4 sm:p-5">
+        <h2 className="text-xl font-bold text-gray-800">Abonos de tambos</h2>
+        <p className="text-sm text-gray-600">Pagos recibidos por tambos pendientes, incluso sin venta de gas.</p>
+        <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold">
+          <span>{summary.abonos || 0} abonos</span>
+          <span className="text-violet-800">Total abonado: {currency(summary.totalAbonado)}</span>
+        </div>
+      </div>
+      {!payments.length ? <p className="p-8 text-center text-sm text-slate-500">No hay abonos de tambos en este período.</p> : <>
+        <div className="hidden overflow-x-auto xl:block">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
+              <tr>
+                <th className="px-4 py-3">Fecha</th>
+                <th className="px-4 py-3">Cliente y teléfono</th>
+                <th className="px-4 py-3">Presentación</th>
+                <th className="px-4 py-3 text-right">Monto</th>
+                <th className="px-4 py-3">Vendedor</th>
+                <th className="px-4 py-3">Observación</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {payments.map((payment) => (
+                <tr key={payment.id}>
+                  <td className="whitespace-nowrap px-4 py-4 font-semibold">{payment.fecha ? formatDate(String(payment.fecha).slice(0, 10)) : ""}</td>
+                  <td className="px-4 py-4"><p className="font-black text-gray-900">{payment.cliente_nombre}</p><p className="text-xs text-gray-500">{payment.cliente_telefono || "Sin teléfono"}</p></td>
+                  <td className="px-4 py-4">{payment.presentacion ? formatPresentation(payment.presentacion) : ""}</td>
+                  <td className="px-4 py-4 text-right font-black text-violet-800">{currency(payment.monto)}</td>
+                  <td className="px-4 py-4 font-semibold">{payment.vendedor?.nombre || ""}</td>
+                  <td className="max-w-xs px-4 py-4 text-gray-600">{payment.observacion || ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="divide-y xl:hidden">
+          {payments.map((payment) => (
+            <article key={payment.id} className="p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold uppercase text-violet-600">{payment.fecha ? formatDate(String(payment.fecha).slice(0, 10)) : ""}</p>
+                  <h3 className="break-words font-black text-slate-900">{payment.cliente_nombre}</h3>
+                  <p className="text-sm text-slate-500">{payment.cliente_telefono || "Sin teléfono"}{payment.presentacion ? ` · ${formatPresentation(payment.presentacion)}` : ""}</p>
+                </div>
+                <p className="shrink-0 text-lg font-black text-violet-800">{currency(payment.monto)}</p>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                <p>Vendió: <strong>{payment.vendedor?.nombre || ""}</strong></p>
+                {payment.observacion && <p className="col-span-2">Nota: <strong>{payment.observacion}</strong></p>}
+              </div>
+            </article>
+          ))}
+        </div>
+      </>}
+    </section>
+  );
+}
+
 function AdminSalesReport({ sellers = [] }) {
   const today = todayInElSalvador();
   const initialFilters = { fechaInicio: `${today.slice(0, 8)}01`, fechaFin: today, idempleado: "", q: "" };
   const [filters, setFilters] = useState(initialFilters);
-  const [result, setResult] = useState({ ventas: [], creditos: [], vendedores: sellers, resumen: {} });
+  const [result, setResult] = useState({ ventas: [], creditos: [], prestamos: [], abonos: [], vendedores: sellers, resumen: {} });
   const [loading, setLoading] = useState(false);
   const [hasGenerated, setHasGenerated] = useState(false);
   const [reportError, setReportError] = useState("");
@@ -857,7 +1312,147 @@ function AdminSalesReport({ sellers = [] }) {
       {loading ? <div role="status" className="rounded-2xl border border-blue-100 bg-white p-8 text-center font-semibold text-blue-700 shadow-md">Consultando ventas para el rango seleccionado…</div> : !hasGenerated ? <div className="rounded-2xl border border-dashed border-gray-300 bg-white p-8 text-center text-gray-600"><FaReceipt className="mx-auto mb-3 text-3xl text-blue-600" /><p className="font-semibold text-gray-800">Selecciona los filtros y pulsa “Generar reporte”.</p><p className="mt-1 text-sm">Los resultados aparecerán aquí.</p></div> : <>
         <SalesReportSection title="Ventas cobradas" description="Ventas sin saldo pendiente de crédito." rows={result.ventas} summary={result.resumen?.ventas} />
         <SalesReportSection title="Ventas al crédito" description="Ventas que contienen un monto pendiente a crédito." rows={result.creditos} summary={result.resumen?.creditos} credit />
+        <LoansReportSection loans={result.prestamos || []} summary={result.resumen?.tambos || {}} />
+        <TamboPaymentsReportSection payments={result.abonos || []} summary={result.resumen?.tambos || {}} />
       </>}
+    </div>
+  );
+}
+
+function AdminCustomerLocations() {
+  const [result, setResult] = useState({ ubicaciones: [] });
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [form, setForm] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  const load = async (query = search) => {
+    setLoading(true);
+    try {
+      setResult(await api(`/admin/ubicaciones?q=${encodeURIComponent(query)}`));
+    } catch (error) {
+      addToast(error.message, "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { load(""); }, []);
+
+  const startNew = () => setForm({
+    codigo: "",
+    nombre: "",
+    telefono: "",
+    direccion: "",
+    maps_url: "",
+    latitud: "",
+    longitud: "",
+    activo: true,
+  });
+  const startEdit = (item) => setForm({ ...item, latitud: item.latitud ?? "", longitud: item.longitud ?? "" });
+  const update = (key, value) => setForm((previous) => (previous ? { ...previous, [key]: value } : previous));
+
+  const save = async (event) => {
+    event.preventDefault();
+    if (!form?.nombre?.trim()) return addToast("El nombre del cliente es obligatorio", "error");
+    setSaving(true);
+    try {
+      const isNew = !form.id;
+      await api(isNew ? "/admin/ubicaciones" : `/admin/ubicaciones/${form.id}`, {
+        method: isNew ? "POST" : "PUT",
+        body: JSON.stringify(form),
+      });
+      addToast(isNew ? "Ubicación creada" : "Ubicación actualizada", "success");
+      setForm(null);
+      await load();
+    } catch (error) {
+      addToast(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async (item) => {
+    if (!window.confirm(`¿Eliminar la ubicación de ${item.nombre}?`)) return;
+    try {
+      await api(`/admin/ubicaciones/${item.id}`, { method: "DELETE" });
+      addToast("Ubicación eliminada", "success");
+      await load();
+    } catch (error) {
+      addToast(error.message, "error");
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <section className="rounded-2xl border border-gray-100 bg-white p-4 shadow-md sm:p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-xl font-black text-slate-900">Ubicaciones de clientes</h2>
+            <p className="text-sm text-slate-500">Administre las ubicaciones registradas para que los vendedores abran Google Maps o Waze.</p>
+          </div>
+          <button type="button" onClick={startNew} className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-3 text-sm font-bold text-white hover:bg-blue-700"><FaPlus /> Nueva ubicación</button>
+        </div>
+        <form onSubmit={(event) => { event.preventDefault(); load(search); }} className="mt-4 flex gap-2">
+          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar por código, nombre, teléfono o dirección" className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-3 outline-none focus:border-blue-500" />
+          <button type="submit" className="rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700"><FaSyncAlt /></button>
+        </form>
+      </section>
+
+      {form && (
+        <form onSubmit={save} className="rounded-2xl border border-blue-100 bg-white p-4 shadow-md sm:p-5">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-lg font-black text-slate-900">{form.id ? "Editar ubicación" : "Nueva ubicación"}</h2>
+            <button type="button" onClick={() => setForm(null)} className="rounded-lg bg-slate-100 p-2 text-slate-600 hover:bg-slate-200"><FaTimes /></button>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <label className="text-sm font-semibold text-slate-700">Código<input value={form.codigo} onChange={(event) => update("codigo", event.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" /></label>
+            <label className="text-sm font-semibold text-slate-700">Nombre del cliente *<input required value={form.nombre} onChange={(event) => update("nombre", event.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" /></label>
+            <label className="text-sm font-semibold text-slate-700">Teléfono<input value={form.telefono || ""} onChange={(event) => update("telefono", event.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" /></label>
+            <label className="text-sm font-semibold text-slate-700 sm:col-span-2">Dirección<input value={form.direccion || ""} onChange={(event) => update("direccion", event.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" /></label>
+            <label className="text-sm font-semibold text-slate-700">Latitud<input value={form.latitud} onChange={(event) => update("latitud", event.target.value)} placeholder="13.123456" className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" /></label>
+            <label className="text-sm font-semibold text-slate-700">Longitud<input value={form.longitud} onChange={(event) => update("longitud", event.target.value)} placeholder="-89.123456" className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" /></label>
+            <label className="text-sm font-semibold text-slate-700 sm:col-span-2 xl:col-span-3">Enlace de Google Maps<input value={form.maps_url || ""} onChange={(event) => update("maps_url", event.target.value)} placeholder="https://maps.app.goo.gl/..." className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" /></label>
+          </div>
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <label className="flex items-center gap-2 text-sm font-semibold text-slate-700"><input type="checkbox" checked={Boolean(form.activo)} onChange={(event) => update("activo", event.target.checked)} /> Mostrar a los vendedores</label>
+            <button type="submit" disabled={saving} className="rounded-lg bg-blue-600 px-6 py-3 font-bold text-white hover:bg-blue-700 disabled:opacity-50">{saving ? "Guardando..." : "Guardar ubicación"}</button>
+          </div>
+        </form>
+      )}
+
+      <section className="rounded-2xl border border-gray-100 bg-white p-4 shadow-md sm:p-5">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg font-black text-slate-900">Directorio ({result.ubicaciones?.length || 0})</h2>
+          <button type="button" onClick={() => load()} className="rounded-xl border bg-white p-3 text-blue-800"><FaSyncAlt /></button>
+        </div>
+        {loading ? <p className="py-10 text-center text-slate-500">Consultando ubicaciones...</p> : !result.ubicaciones?.length ? <div className="py-10 text-center text-slate-500"><FaMapMarkerAlt className="mx-auto mb-3 text-3xl" />No hay ubicaciones registradas.</div> : (
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            {result.ubicaciones.map((item) => {
+              const links = buildLocationLinks({ ...item, maps_url: item.maps_url, direccion: item.direccion, nombre: item.nombre });
+              return (
+                <article key={item.id} className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-black text-slate-900">{item.nombre}</p>
+                      <p className="text-xs font-semibold text-blue-600">{item.codigo || "Sin código"} · {item.telefono || "Sin teléfono"}</p>
+                    </div>
+                    <span className={`shrink-0 rounded-full px-2 py-1 text-xs font-bold ${item.activo ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"}`}>{item.activo ? "Activa" : "Inactiva"}</span>
+                  </div>
+                  <p className="mt-2 text-sm text-slate-600">{item.direccion || "Sin dirección"}</p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {links.google && <a href={links.google} target="_blank" rel="noopener noreferrer" className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-bold text-blue-800 hover:bg-blue-100">Google Maps</a>}
+                    {links.waze && <a href={links.waze} target="_blank" rel="noopener noreferrer" className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100">Waze</a>}
+                    <button type="button" onClick={() => startEdit(item)} className="ml-auto rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-200"><FaEdit className="mr-1 inline" /> Editar</button>
+                    <button type="button" onClick={() => remove(item)} className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"><FaTrash /></button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
@@ -873,14 +1468,14 @@ function AdminView({ context, reloadContext }) {
   const totals = journeys.reduce((result, item) => ({ sellers: result.sellers + 1, sales: result.sales + Number(item.totales.ventas), cash: result.cash + Number(item.totales.efectivo_ventas), closed: result.closed + (item.estado === "CERRADA" ? 1 : 0) }), { sellers: 0, sales: 0, cash: 0, closed: 0 });
   return (
     <div className="space-y-5">
-      <section className="rounded-2xl bg-blue-600 p-4 text-white shadow-md sm:p-6"><div className="flex min-w-0 flex-col gap-4 md:flex-row md:items-end md:justify-between"><div className="min-w-0"><p className="font-semibold text-blue-100">Control de caja</p><h1 className="mt-1 text-2xl font-bold sm:text-3xl">Panel de administración</h1><p className="mt-2 text-sm text-blue-100">Revise la operación diaria, el historial y los reportes.</p></div>{view === "daily" && <label className="block shrink-0 text-sm font-semibold">Fecha<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="mt-1 block max-w-full rounded-lg border-0 px-3 py-3 text-gray-900" /></label>}</div><div className="mt-5 grid grid-cols-1 gap-1 rounded-xl bg-blue-700/60 p-1 sm:inline-flex sm:w-auto sm:flex-wrap"><button onClick={() => setView("daily")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "daily" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Operación diaria</button><button onClick={() => setView("history")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "history" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Historial</button><button onClick={() => setView("sales")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "sales" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Reporte de ventas</button></div></section>
+      <section className="rounded-2xl bg-blue-600 p-4 text-white shadow-md sm:p-6"><div className="flex min-w-0 flex-col gap-4 md:flex-row md:items-end md:justify-between"><div className="min-w-0"><p className="font-semibold text-blue-100">Control de caja</p><h1 className="mt-1 text-2xl font-bold sm:text-3xl">Panel de administración</h1><p className="mt-2 text-sm text-blue-100">Revise la operación diaria, el historial y los reportes.</p></div>{view === "daily" && <label className="block shrink-0 text-sm font-semibold">Fecha<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="mt-1 block max-w-full rounded-lg border-0 px-3 py-3 text-gray-900" /></label>}</div><div className="mt-5 grid grid-cols-1 gap-1 rounded-xl bg-blue-700/60 p-1 sm:inline-flex sm:w-auto sm:flex-wrap"><button onClick={() => setView("daily")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "daily" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Operación diaria</button><button onClick={() => setView("history")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "history" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Historial</button><button onClick={() => setView("sales")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "sales" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Reporte de ventas</button><button onClick={() => setView("locations")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "locations" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Ubicaciones GPS</button></div></section>
       {view === "daily" ? <>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4"><Stat label="Vendedores activos" value={totals.sellers} /><Stat label="Monto vendido" value={currency(totals.sales)} tone="amber" /><Stat label="Efectivo ventas" value={currency(totals.cash)} tone="emerald" /><Stat label="Cortes cerrados" value={`${totals.closed}/${totals.sellers}`} tone="rose" /></div>
         <OperationalConfiguration context={context} onSaved={reloadContext} />
         <ProductConfiguration context={context} onSaved={reloadContext} />
         <div className="flex items-center justify-between"><h2 className="text-xl font-black text-slate-900">Jornadas del día</h2><button onClick={load} className="rounded-xl border bg-white p-3 text-blue-800"><FaSyncAlt /></button></div>
         {loading ? <p className="py-10 text-center text-slate-500">Cargando jornadas...</p> : <div className="grid gap-5 xl:grid-cols-2">{journeys.map((journey) => <AdminJourneyCard key={journey.id} journey={journey} onChanged={load} />)}{!journeys.length && <div className="rounded-3xl border border-dashed bg-white p-10 text-center text-slate-500 xl:col-span-2"><FaUser className="mx-auto mb-3 text-3xl" />Los vendedores todavía no han ingresado para generar sus jornadas.</div>}</div>}
-      </> : view === "history" ? <AdminHistory /> : <AdminSalesReport sellers={context.sellerBalances || []} />}
+      </> : view === "history" ? <AdminHistory /> : view === "sales" ? <AdminSalesReport sellers={context.sellerBalances || []} /> : <AdminCustomerLocations />}
     </div>
   );
 }
