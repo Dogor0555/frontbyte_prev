@@ -924,7 +924,7 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
       tipo_dte: "03",
       sellorec: "", 
       modelofac: "01",
-      verjson: "1.0",
+      verjson: "4.0",
       tipotran: "1",
       fechaemision: fechaEmision,
       horaemision: horaEmision,

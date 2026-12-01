@@ -10,6 +10,7 @@ export default function MensajeModal({
   detalles,
   onDescargarTicket,
   idFactura,
+  numeroControl,
   descargando = false
 }) {
   if (!isOpen) return null;
@@ -62,6 +63,17 @@ export default function MensajeModal({
         {/* Body */}
         <div className="px-6 py-4">
           <p className="text-gray-700 mb-4">{mensaje}</p>
+
+          {numeroControl && (
+            <div className="mb-4 rounded-md border border-green-200 bg-green-50 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-green-700">
+                Número de control
+              </p>
+              <p className="mt-1 break-all font-mono text-sm font-semibold text-gray-800">
+                {numeroControl}
+              </p>
+            </div>
+          )}
           
           {detalles && (
             <div className="bg-gray-100 p-3 rounded-md mb-4">

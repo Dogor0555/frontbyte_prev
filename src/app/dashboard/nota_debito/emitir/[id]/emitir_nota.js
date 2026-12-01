@@ -39,7 +39,8 @@ export default function EmitirNotaCombined({ user, hasHaciendaToken, haciendaSta
     titulo: "",
     mensaje: "",
     detalles: "",
-    idFactura: null
+    idFactura: null,
+    numeroControl: null
   });
   const [descargandoTicket, setDescargandoTicket] = useState(false);
 
@@ -184,13 +185,14 @@ export default function EmitirNotaCombined({ user, hasHaciendaToken, haciendaSta
   };
 
   // Función para mostrar mensajes en el modal
-  const mostrarModalMensaje = (tipo, titulo, mensaje, detalles = "", idFactura = null) => {
+  const mostrarModalMensaje = (tipo, titulo, mensaje, detalles = "", idFactura = null, numeroControl = null) => {
     setMensajeConfig({
       tipo,
       titulo,
       mensaje,
       detalles,
-      idFactura
+      idFactura,
+      numeroControl
     });
     setMostrarMensaje(true);
   };
@@ -328,7 +330,7 @@ const handleGenerarNota = async () => {
       tipoventa: "contado",
       formapago: "efectivo",
       estado: 1,
-      verjson: "3.0",
+      verjson: "4.0",
       transaccioncontable: `TRX-ND-${Date.now()}`,
       tributos: [
         {
@@ -431,7 +433,8 @@ const handleGenerarNota = async () => {
       mensajeTitulo,
       `La nota de ${tipoNota === "debito" ? "débito" : "crédito"} se ha procesado correctamente.`,
       mensajeDetalles,
-      iddtefactura
+      iddtefactura,
+      encabezadoResult.ncontrol || detallesResult.numeroControl || null
     );
 
   } catch (error) {
@@ -834,6 +837,7 @@ const handleGenerarNota = async () => {
         mensaje={mensajeConfig.mensaje}
         detalles={mensajeConfig.detalles}
         idFactura={mensajeConfig.idFactura}
+        numeroControl={mensajeConfig.numeroControl}
         onDescargarTicket={descargarTicketNota}
         descargando={descargandoTicket}
       />
