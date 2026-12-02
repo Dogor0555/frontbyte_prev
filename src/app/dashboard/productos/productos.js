@@ -430,12 +430,10 @@ export default function Productos({ initialProductos = [], user, hasHaciendaToke
             });
 
             if (!response.ok) {
-                const errorData = await response.json();
-                if (errorData.message && (errorData.message.includes("código de barras") || errorData.message.includes("codigo_barras"))) {
-                    setErrorMessage(`❌ ${errorData.message}`);
-                } else {
-                    throw new Error("Error al agregar el producto");
-                }
+                const errorData = await response.json().catch(() => ({}));
+                const detail = errorData.detalle || errorData.details;
+                const message = errorData.message || errorData.error || "Error al agregar el producto";
+                setErrorMessage(detail ? `${message}: ${detail}` : message);
                 setShowErrorModal(true);
                 return;
             }
@@ -459,7 +457,7 @@ export default function Productos({ initialProductos = [], user, hasHaciendaToke
             fetchProductos();
         } catch (error) {
             console.error("Error al agregar el producto:", error);
-            setErrorMessage("Ocurrió un error inesperado. Por favor, inténtelo de nuevo.");
+            setErrorMessage(error.message || "Ocurrió un error inesperado. Por favor, inténtelo de nuevo.");
             setShowErrorModal(true);
         }
     };
@@ -849,7 +847,7 @@ export default function Productos({ initialProductos = [], user, hasHaciendaToke
                                                 <td colSpan={9} className="px-6 py-12 text-center text-gray-500">
                                                     <FaBox className="mx-auto text-4xl text-gray-300 mb-3" />
                                                     <p className="text-sm font-medium">No hay productos registrados</p>
-                                                    <p className="text-xs text-gray-400 mt-1">Agrega tu primer producto usando el botón "Agregar"</p>
+                                                    <p className="text-xs text-gray-400 mt-1">Agrega tu primer producto usando el botón &quot;Agregar&quot;</p>
                                                 </td>
                                             </tr>
                                         )}
@@ -1750,43 +1748,47 @@ export default function Productos({ initialProductos = [], user, hasHaciendaToke
 
                                         <button
                                             onClick={async () => {
-                                                if (productoEscaneado.existe) {
-                                                    await fetch(`${API_BASE_URL}/productos/incrementStock/${productoEscaneado.id}`, {
-                                                        method: "PUT",
-                                                        headers: {
-                                                            "Content-Type": "application/json",
-                                                        },
-                                                        credentials: "include",
-                                                        body: JSON.stringify({
-                                                            cantidad: parseFloat(stockEscaneo),
-                                                        }),
-                                                    });
-                                                } else {
-                                                    await fetch(`${API_BASE_URL}/productos/addPro`, {
-                                                        method: "POST",
-                                                        headers: {
-                                                            "Content-Type": "application/json",
-                                                        },
-                                                        credentials: "include",
-                                                        body: JSON.stringify({
-                                                            nombre: productoEscaneado.nombre,
-                                                            codigo: productoEscaneado.codigo,
-                                                            codigo_barras: productoEscaneado.codigo,
-                                                            precio: parseFloat(productoEscaneado.precio),
-                                                            precio_costo: 0,
-                                                            stock: parseFloat(stockEscaneo),
-                                                            unidad: "59",
-                                                            es_servicio: false,
-                                                            idproveedor: productoEscaneado.idproveedor || null,
-                                                        }),
-                                                    });
+                                                try {
+                                                    const response = productoEscaneado.existe
+                                                        ? await fetch(`${API_BASE_URL}/productos/incrementStock/${productoEscaneado.id}`, {
+                                                            method: "PUT",
+                                                            headers: { "Content-Type": "application/json" },
+                                                            credentials: "include",
+                                                            body: JSON.stringify({ cantidad: parseFloat(stockEscaneo) }),
+                                                        })
+                                                        : await fetch(`${API_BASE_URL}/productos/addPro`, {
+                                                            method: "POST",
+                                                            headers: { "Content-Type": "application/json" },
+                                                            credentials: "include",
+                                                            body: JSON.stringify({
+                                                                nombre: productoEscaneado.nombre,
+                                                                codigo: productoEscaneado.codigo,
+                                                                codigo_barras: productoEscaneado.codigo,
+                                                                precio: parseFloat(productoEscaneado.precio),
+                                                                precio_costo: 0,
+                                                                stock: parseFloat(stockEscaneo),
+                                                                unidad: "59",
+                                                                es_servicio: false,
+                                                                idproveedor: productoEscaneado.idproveedor || null,
+                                                            }),
+                                                        });
+
+                                                    if (!response.ok) {
+                                                        const errorData = await response.json().catch(() => ({}));
+                                                        const message = errorData.detalle
+                                                            ? `${errorData.message || errorData.error || "Error al guardar"}: ${errorData.detalle}`
+                                                            : errorData.message || errorData.error || "No se pudo guardar el producto.";
+                                                        throw new Error(message);
+                                                    }
+
+                                                    addToast("Guardado ✅");
+                                                    setProductoEscaneado(null);
+                                                    setStockEscaneo("");
+                                                    fetchProductos();
+                                                } catch (error) {
+                                                    setErrorMessage(error.message || "No se pudo guardar el producto.");
+                                                    setShowErrorModal(true);
                                                 }
-
-                                                addToast("Guardado ✅");
-
-                                                setProductoEscaneado(null);
-                                                setStockEscaneo("");
-                                                fetchProductos();
                                             }}
                                             className="w-full bg-blue-900 text-white py-2 rounded-lg"
                                         >
