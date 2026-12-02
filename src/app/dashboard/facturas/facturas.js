@@ -22,6 +22,7 @@ export default function FacturasView( { user, hasHaciendaToken, haciendaStatus, 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [page, setPage] = useState(initialFacturas?.meta?.page ?? 1);
   const [pdfLoading, setPdfLoading] = useState(null);
+  const [pdfProgress, setPdfProgress] = useState(null);
   const [anulando, setAnulando] = useState(null);
   const [reTransmitiendo, setReTransmitiendo] = useState(null);
   const [jsonViewerData, setJsonViewerData] = useState(null);
@@ -426,7 +427,30 @@ export default function FacturasView( { user, hasHaciendaToken, haciendaStatus, 
     }
 
     // Leer como binario: NUNCA usar text() para un ZIP (corrompe el archivo)
-    const blob = await response.blob();
+    // Con Content-Length mostramos el porcentaje de descarga en tiempo real
+    const totalBytes = Number(response.headers.get("content-length")) || 0;
+    let blob;
+
+    if (response.body && totalBytes > 0) {
+      const reader = response.body.getReader();
+      const chunks = [];
+      let received = 0;
+      setPdfProgress(0);
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        received += value.length;
+        setPdfProgress(Math.min(100, Math.round((received / totalBytes) * 100)));
+      }
+
+      blob = new Blob(chunks, {
+        type: response.headers.get("content-type") || "application/zip",
+      });
+    } else {
+      blob = await response.blob();
+    }
 
     if (blob.size === 0) {
       throw new Error("El archivo ZIP está vacío");
@@ -473,6 +497,7 @@ export default function FacturasView( { user, hasHaciendaToken, haciendaStatus, 
     addToast(`Error en descarga masiva:\n${error.message}`, "error")
   } finally {
     setPdfLoading(null);
+    setPdfProgress(null);
   }
 };
 
@@ -721,7 +746,9 @@ export default function FacturasView( { user, hasHaciendaToken, haciendaStatus, 
                     {pdfLoading === "masivo" ? (
                       <>
                         <div className="animate-spin h-4 w-4 border-2 border-white border-t-transparent rounded-full"></div>
-                        Generando ZIP...
+                        {pdfProgress !== null
+                          ? `Descargando ${pdfProgress}%`
+                          : "Generando ZIP..."}
                       </>
                     ) : (
                       <>
