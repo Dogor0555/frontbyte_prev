@@ -453,7 +453,10 @@
                   <tr><td>Impuesto IVA 13%</td><td class="right mono">{{money resumen.totalIva}}</td></tr>
                   <tr><td>Sub-Total</td><td class="right mono">{{money resumen.subTotal}}</td></tr>
                   <tr><td>IVA Percibido</td><td class="right mono">{{money resumen.ivaPercibido}}</td></tr>
-                  <tr><td>IVA Retenido</td><td class="right mono">{{money resumen.ivaRete}}</td></tr>
+                  <tr>
+                    <td>IVA Retenido</td>
+                    <td class="right mono">{{#if resumen.ivaRete}}{{money resumen.ivaRete}}{{else}}{{money resumen.ivarete1}}{{/if}}</td>
+                  </tr>
                   <tr><td>Retención Renta</td><td class="right mono">{{money resumen.reteRenta}}</td></tr>
                   <tr><td>Monto Total Operación</td><td class="right mono">{{money resumen.montoTotalOperacion}}</td></tr>
                   <tr><td>Otros montos no afectos</td><td class="right mono">{{money resumen.totalNoGravado}}</td></tr>
