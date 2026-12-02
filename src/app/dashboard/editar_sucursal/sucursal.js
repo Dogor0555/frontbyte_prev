@@ -16,7 +16,8 @@ import {
   FaStore,
   FaBars,
   FaCheck,
-  FaTimes
+  FaTimes,
+  FaExchangeAlt
 } from "react-icons/fa";
 import Sidebar from "../components/sidebar";
 import Footer from "../components/footer";
@@ -59,6 +60,13 @@ export default function Sucursal({ sucursal, user, hasHaciendaToken, haciendaSta
   const [filteredMunicipios, setFilteredMunicipios] = useState([]);
   const [detalleUsuario, setDetalleUsuario] = useState(null);
   const [permisosSucursal, setPermisosSucursal] = useState([]);
+  const [sucursalesEmpresa, setSucursalesEmpresa] = useState([]);
+  const [sucursalSeleccionada, setSucursalSeleccionada] = useState(
+    sucursal?.idsucursal ?? user?.idsucursal ?? ""
+  );
+  const [cambiandoSucursal, setCambiandoSucursal] = useState(false);
+  const [errorSucursalSwitch, setErrorSucursalSwitch] = useState("");
+  const [transicionSucursal, setTransicionSucursal] = useState("");
 
   const [form, setForm] = useState({
     nombre: sucursal?.nombre ?? "",
@@ -252,6 +260,75 @@ export default function Sucursal({ sucursal, user, hasHaciendaToken, haciendaSta
       });
     }
   }, [sucursal]);
+
+  useEffect(() => {
+    setSucursalSeleccionada(sucursal?.idsucursal ?? user?.idsucursal ?? "");
+  }, [sucursal?.idsucursal, user?.idsucursal]);
+
+  useEffect(() => {
+    let cancel = false;
+    const empresaId = sucursal?.usuarioid || user?.id;
+
+    async function cargarSucursales() {
+      if (!empresaId) return;
+      try {
+        const res = await fetch(`${API_BASE_URL}/sucursal/usuario/${empresaId}`, {
+          method: "GET",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+        });
+        if (!res.ok) return;
+        const body = await res.json();
+        const list = Array.isArray(body?.data) ? body.data : (Array.isArray(body) ? body : []);
+        if (!cancel) setSucursalesEmpresa(list);
+      } catch (e) {
+        console.error("Error al cargar sucursales de la empresa:", e);
+      }
+    }
+
+    cargarSucursales();
+    return () => {
+      cancel = true;
+    };
+  }, [sucursal?.usuarioid, user?.id]);
+
+  const handleCambiarSucursal = async () => {
+    const target = Number(sucursalSeleccionada);
+    if (!Number.isInteger(target)) return;
+
+    const activa = Number(sucursal?.idsucursal ?? user?.idsucursal);
+    if (target === activa) return;
+
+    setCambiandoSucursal(true);
+    setErrorSucursalSwitch("");
+    try {
+      const res = await fetch(`${API_BASE_URL}/sucursal/switch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ idsucursal: target }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || body?.ok === false) {
+        throw new Error(body?.mensaje || body?.error || "No se pudo cambiar de sucursal.");
+      }
+      if (body?.sucursal) {
+        localStorage.setItem("sucursal", JSON.stringify(body.sucursal));
+      }
+
+      const nombre =
+        body?.sucursal?.nombre ||
+        sucursalesEmpresa.find((s) => Number(s.idsucursal) === target)?.nombre ||
+        "la sucursal";
+      setTransicionSucursal(nombre);
+      setTimeout(() => window.location.reload(), 1500);
+      return;
+    } catch (e) {
+      setErrorSucursalSwitch(e.message || "No se pudo cambiar de sucursal.");
+    } finally {
+      setCambiandoSucursal(false);
+    }
+  };
 
   const hasChanges = useMemo(() => {
     if (!sucursal) return false;
@@ -504,6 +581,46 @@ export default function Sucursal({ sucursal, user, hasHaciendaToken, haciendaSta
                 {user.rol === "admin" ? "Puedes editar los datos de la sucursal." : "Solo lectura."}
               </p>
             </div>
+
+            {sucursalesEmpresa.length > 1 && (
+              <div className="bg-white rounded-lg shadow-md p-4 md:p-6 mb-6">
+                <h2 className="text-lg font-semibold text-gray-900 mb-2 flex items-center gap-2">
+                  <FaExchangeAlt className="text-blue-500" /> Sucursal activa
+                </h2>
+                <p className="text-sm text-gray-600 mb-3">
+                  Cambia la sucursal con la que se emiten facturas y se muestran los datos.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
+                  <select
+                    value={sucursalSeleccionada}
+                    onChange={(e) => setSucursalSeleccionada(e.target.value)}
+                    disabled={cambiandoSucursal}
+                    className="w-full sm:max-w-md rounded-md border border-gray-300 px-3 py-2 text-gray-900 bg-white outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-gray-100"
+                  >
+                    {sucursalesEmpresa.map((s) => (
+                      <option key={s.idsucursal} value={s.idsucursal}>
+                        {s.nombre} ({s.codestablemh || "-"} / {s.codpuntoventamh || "-"})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleCambiarSucursal}
+                    disabled={
+                      cambiandoSucursal ||
+                      Number(sucursalSeleccionada) === Number(sucursal?.idsucursal ?? user?.idsucursal)
+                    }
+                    className="inline-flex items-center justify-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-white font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <FaExchangeAlt />
+                    {cambiandoSucursal ? "Cambiando..." : "Usar esta sucursal"}
+                  </button>
+                </div>
+                {errorSucursalSwitch && (
+                  <p className="mt-3 text-sm text-red-600">{errorSucursalSwitch}</p>
+                )}
+              </div>
+            )}
 
             {/* Mensajes */}
             {okMsg && (
@@ -851,6 +968,38 @@ export default function Sucursal({ sucursal, user, hasHaciendaToken, haciendaSta
           <Footer />
         </div>
       </div>
+
+      {transicionSucursal && (
+        <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-gradient-to-br from-blue-900 via-blue-800 to-blue-900">
+          <div className="flex flex-col items-center gap-5">
+            <div className="relative">
+              <div className="w-16 h-16 rounded-2xl bg-blue-600/30 flex items-center justify-center border border-blue-500/30">
+                <FaStore className="text-blue-300 text-2xl" />
+              </div>
+              <div className="absolute -bottom-1 -right-1 w-6 h-6 bg-green-500 rounded-full flex items-center justify-center border-2 border-blue-900">
+                <FaExchangeAlt className="text-white text-[10px]" />
+              </div>
+            </div>
+
+            <div className="text-center">
+              <p className="text-blue-200 text-sm font-medium mb-1">Cambiando a</p>
+              <p className="text-white text-lg font-bold">{transicionSucursal}</p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <svg className="h-5 w-5 animate-spin text-blue-400" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+              </svg>
+              <p className="text-blue-300 text-xs">Preparando sistema...</p>
+            </div>
+
+            <div className="w-48 h-1 bg-blue-700/50 rounded-full overflow-hidden mt-2">
+              <div className="h-full w-1/2 bg-blue-400 rounded-full animate-pulse" />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
