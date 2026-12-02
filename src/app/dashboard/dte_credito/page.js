@@ -39,7 +39,7 @@ export default async function CreditoFiscalPage() {
 
   try {
     // Productos
-    const productosResponse = await fetch(`${API_BASE_URL}/productos/getAll?scope=empresa`, {
+    const productosResponse = await fetch(`${API_BASE_URL}/productos/getAll`, {
       method: "GET",
       headers: { Cookie: cookie },
       credentials: "include",

@@ -841,9 +841,8 @@ export default function ProductModal({
                               ${mostrarDecimales(producto.precio)}
                             </span>
                           </div>
-                          <div className="text-xs text-gray-500 mt-1 flex flex-wrap justify-between gap-x-2">
+                          <div className="text-xs text-gray-500 mt-1 flex justify-between">
                             <span>Tipo: {producto.es_servicio ? "Servicio" : "Producto"}</span>
-                            <span>Sucursal: {producto.sucursal?.nombre || ""}</span>
                             {!producto.es_servicio && producto.stock !== undefined && (
                               <span>Stock: {producto.stock}</span>
                             )}

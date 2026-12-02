@@ -644,7 +644,7 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
 
       for (const producto of productosParaActualizar) {
         try {
-          const response = await fetch(`${API_BASE_URL}/productos/decrementStockEmpresa/${producto.productoId}`, {
+          const response = await fetch(`${API_BASE_URL}/productos/decrementStock/${producto.productoId}`, {
             method: 'PUT',
             headers: {
               'Content-Type': 'application/json',
@@ -1084,7 +1084,7 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
         setErrorCargaProductos(null);
 
         try {
-          const response = await fetch(`${API_BASE_URL}/productos/getAll?scope=empresa`, {
+          const response = await fetch(`${API_BASE_URL}/productos/getAll`, {
             method: 'GET',
             headers: {
               'Content-Type': 'application/json',

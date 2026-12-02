@@ -26,7 +26,7 @@ export default async function SujetoExcluidoPage() {
   let sucursalData = null;
 
   try {
-    const productosResponse = await fetch(`${API_BASE_URL}/productos/getAll?scope=empresa`, {
+    const productosResponse = await fetch(`${API_BASE_URL}/productos/getAll`, {
       method: "GET",
       headers: { Cookie: cookie },
       credentials: "include",
