@@ -841,8 +841,9 @@ export default function ProductModal({
                               ${mostrarDecimales(producto.precio)}
                             </span>
                           </div>
-                          <div className="text-xs text-gray-500 mt-1 flex justify-between">
+                          <div className="text-xs text-gray-500 mt-1 flex flex-wrap justify-between gap-x-2">
                             <span>Tipo: {producto.es_servicio ? "Servicio" : "Producto"}</span>
+                            <span>Sucursal: {producto.sucursal?.nombre || ""}</span>
                             {!producto.es_servicio && producto.stock !== undefined && (
                               <span>Stock: {producto.stock}</span>
                             )}
@@ -859,7 +860,7 @@ export default function ProductModal({
                       <div className="p-6 text-center text-gray-500">
                         <FaSearch className="mx-auto mb-2 text-2xl text-gray-400" />
                         <p>No se encontraron {tipoProducto === "1" ? "productos" : tipoProducto === "2" ? "servicios" : "items"}</p>
-                        <p className="text-xs mt-1">con el término "{searchTerm}"</p>
+                        <p className="text-xs mt-1">con el término &quot;{searchTerm}&quot;</p>
                       </div>
                     )}
                   </div>

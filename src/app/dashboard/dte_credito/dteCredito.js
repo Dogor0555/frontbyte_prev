@@ -644,7 +644,7 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
 
       for (const producto of productosParaActualizar) {
         try {
-          const response = await fetch(`${API_BASE_URL}/productos/decrementStock/${producto.productoId}`, {
+          const response = await fetch(`${API_BASE_URL}/productos/decrementStockEmpresa/${producto.productoId}`, {
             method: 'PUT',
             headers: {
               'Content-Type': 'application/json',
@@ -937,7 +937,7 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
       totaldescuento: parseFloat(descuentoTotal.toFixed(2)),
       valoriva: parseFloat(ivaCalculado.toFixed(2)),
       subtotal: parseFloat(subtotalNeto.toFixed(2)),
-      ivapercibido: parseFloat(ivaCalculado.toFixed(2)),
+      ivapercibido: parseFloat(montoPercepcionIVA.toFixed(2)),
       ivarete1: retencionIVA.aplicar ? parseFloat(retencionIVA.monto.toFixed(2)) : 0.00,
       montototalope: parseFloat(montototaloperacion.toFixed(2)),
       totalotrosmnoafectos: parseFloat(baseExentaFinal.toFixed(2)),
@@ -1084,7 +1084,7 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
         setErrorCargaProductos(null);
 
         try {
-          const response = await fetch(`${API_BASE_URL}/productos/getAll`, {
+          const response = await fetch(`${API_BASE_URL}/productos/getAll?scope=empresa`, {
             method: 'GET',
             headers: {
               'Content-Type': 'application/json',

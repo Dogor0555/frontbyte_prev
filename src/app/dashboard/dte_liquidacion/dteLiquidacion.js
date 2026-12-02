@@ -1080,7 +1080,7 @@ const descargarTicketFactura = async (idFactura) => {
         setErrorCargaProductos(null);
 
         try {
-          const response = await fetch(`${API_BASE_URL}/productos/getAll`, {
+          const response = await fetch(`${API_BASE_URL}/productos/getAll?scope=empresa`, {
             method: 'GET',
             headers: {
               'Content-Type': 'application/json',

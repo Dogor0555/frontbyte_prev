@@ -30,7 +30,7 @@ export default async function FacturacionEscanerPageData() {
   let sucursalData = null;
 
   try {
-    const productosResponse = await fetch(`${API_BASE_URL}/productos/getAll`, {
+    const productosResponse = await fetch(`${API_BASE_URL}/productos/getAll?scope=empresa`, {
       method: "GET",
       headers: { Cookie: cookie },
       credentials: "include",

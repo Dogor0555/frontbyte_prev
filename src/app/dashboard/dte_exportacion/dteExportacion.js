@@ -604,7 +604,7 @@ export default function ExportacionViewComplete({ initialProductos = [], initial
 
       for (const producto of productosParaActualizar) {
         try {
-          const response = await fetch(`${API_BASE_URL}/productos/decrementStock/${producto.productoId}`, {
+          const response = await fetch(`${API_BASE_URL}/productos/decrementStockEmpresa/${producto.productoId}`, {
             method: 'PUT',
             headers: {
               'Content-Type': 'application/json',
@@ -1022,7 +1022,7 @@ export default function ExportacionViewComplete({ initialProductos = [], initial
         setErrorCargaProductos(null);
 
         try {
-          const response = await fetch(`${API_BASE_URL}/productos/getAll`, {
+          const response = await fetch(`${API_BASE_URL}/productos/getAll?scope=empresa`, {
             method: 'GET',
             headers: {
               'Content-Type': 'application/json',
