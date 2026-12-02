@@ -390,7 +390,12 @@ export default function FacturasView( { user, hasHaciendaToken, haciendaStatus, 
   try {
     setPdfLoading("masivo");
     
-    const url = `${API_BASE_URL}/pdf-masivo/${tipo}`;
+    const params = new URLSearchParams();
+    if (fechaInicio) params.append("fechaInicio", fechaInicio);
+    if (fechaFin) params.append("fechaFin", fechaFin);
+    const qs = params.toString() ? `?${params.toString()}` : "";
+
+    const url = `${API_BASE_URL}/pdf-masivo/${tipo}${qs}`;
     console.log("🔵 [PDF Masivo] URL completa:", url);
     
     const response = await fetch(url, {
@@ -408,57 +413,33 @@ export default function FacturasView( { user, hasHaciendaToken, haciendaStatus, 
       contentDisposition: response.headers.get("content-disposition")
     });
 
-    // IMPORTANTE: Leer el cuerpo de la respuesta ANTES de decidir qué hacer
-    const responseText = await response.text();
-    console.log("🔵 [PDF Masivo] Cuerpo de respuesta (primeros 500 chars):", responseText.substring(0, 500));
-    
     if (!response.ok) {
-      console.error("🔴 [PDF Masivo] ERROR DEL BACKEND:");
-      console.error("🔴 Status:", response.status);
-      console.error("🔴 Status Text:", response.statusText);
-      console.error("🔴 Cuerpo completo del error:", responseText);
-      
-      let errorMsg = "Error al descargar";
+      let errorMsg = `Error ${response.status}: ${response.statusText}`;
+      const errorText = await response.text();
       try {
-        // Intentar parsear como JSON (si el backend devuelve JSON con detalles)
-        const errorJson = JSON.parse(responseText);
-        console.error("🔴 Error JSON completo:", errorJson);
-        errorMsg = errorJson.mensaje || errorJson.error || errorJson.detalle || errorJson.message || responseText;
-      } catch (e) {
-        // No es JSON, mostrar texto plano
-        console.error("🔴 No se pudo parsear como JSON, usando texto plano");
-        errorMsg = responseText || `Error ${response.status}: ${response.statusText}`;
+        const errorJson = JSON.parse(errorText);
+        errorMsg = errorJson.mensaje || errorJson.error || errorJson.detalle || errorJson.message || errorMsg;
+      } catch {
+        errorMsg = errorText || errorMsg;
       }
-      
       throw new Error(errorMsg);
     }
 
-    // Si llegamos aquí, la respuesta fue exitosa (status 2xx)
-    // Pero verificar que realmente sea un ZIP
-    const contentType = response.headers.get("content-type");
-    
-    if (!contentType || !contentType.includes("application/zip")) {
-      console.error("🔴 [PDF Masivo] ERROR: El backend no devolvió un ZIP");
-      console.error("🔴 Content-Type recibido:", contentType);
-      console.error("🔴 Respuesta recibida (primeros 500 chars):", responseText.substring(0, 500));
-      throw new Error(`El backend devolvió ${contentType || 'tipo desconocido'} en lugar de un ZIP. Respuesta: ${responseText.substring(0, 200)}`);
-    }
+    // Leer como binario: NUNCA usar text() para un ZIP (corrompe el archivo)
+    const blob = await response.blob();
 
-    // Convertir el texto a blob (ya que usamos response.text() arriba, necesitamos recrear el blob)
-    const blob = new Blob([responseText], { type: contentType });
-    console.log("✅ [PDF Masivo] Blob creado - Tamaño:", blob.size, "bytes");
-    
     if (blob.size === 0) {
-      console.error("🔴 [PDF Masivo] El archivo ZIP está vacío");
       throw new Error("El archivo ZIP está vacío");
     }
 
-    // Verificar magic numbers del ZIP
+    // Verificar magic numbers del ZIP (PK)
     const arrayBuffer = await blob.slice(0, 4).arrayBuffer();
     const uint8Array = new Uint8Array(arrayBuffer);
-    const isZip = uint8Array[0] === 0x50 && uint8Array[1] === 0x4B;
-    console.log("🔵 [PDF Masivo] ¿Es un ZIP válido?:", isZip);
-    console.log("🔵 [PDF Masivo] Magic numbers:", Array.from(uint8Array).map(b => b.toString(16)).join(' '));
+    const isZip = uint8Array[0] === 0x50 && uint8Array[1] === 0x4b;
+    if (!isZip) {
+      const preview = await blob.slice(0, 200).text();
+      throw new Error(`El backend no devolvió un ZIP válido. Respuesta: ${preview}`);
+    }
 
     const urlObj = window.URL.createObjectURL(blob);
     const a = document.createElement("a");
