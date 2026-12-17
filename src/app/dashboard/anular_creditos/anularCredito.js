@@ -66,14 +66,15 @@ export default function AnularCreditoView({ user, hasHaciendaToken, haciendaStat
     if (!['TRANSMITIDO', 'RE-TRANSMITIDO'].includes(credito.estado)) return false;
     
     if (credito.fechaemision) {
-      const ahora = new Date();
-      const offset = -6;
-      const salvadorTime = new Date(ahora.getTime() + (offset * 60 * 60 * 1000));
-          
       const fechaEmision = new Date(credito.fechaemision);
-      const horasTranscurridas = (salvadorTime - fechaEmision) / (1000 * 60 * 60);
-          
-      return horasTranscurridas <= 48;
+      if (Number.isNaN(fechaEmision.getTime())) return false;
+
+      const fechaLocal = fechaEmision.toISOString().slice(0, 10);
+      const horaLocal = String(credito.horaemision || "00:00:00").slice(0, 8);
+      const fechaHoraEmisionElSalvador = new Date(`${fechaLocal}T${horaLocal}-06:00`);
+      const horasTranscurridas = (Date.now() - fechaHoraEmisionElSalvador.getTime()) / (1000 * 60 * 60);
+
+      return horasTranscurridas >= 0 && horasTranscurridas <= 120;
     }
     
     return false;
@@ -645,7 +646,7 @@ export default function AnularCreditoView({ user, hasHaciendaToken, haciendaStat
                     </div>
                     <div className="ml-3">
                       <p className="text-sm text-yellow-700">
-                        <strong>Nota:</strong> Solo puedes anular créditos que hayan sido transmitidos en las últimas 48 horas y que no estén ya anulados.
+                        <strong>Nota:</strong> Solo puedes anular créditos que hayan sido transmitidos en los últimos 5 días y que no estén ya anulados.
                       </p>
                     </div>
                   </div>
@@ -673,7 +674,7 @@ export default function AnularCreditoView({ user, hasHaciendaToken, haciendaStat
                     </h3>
                     <p className="text-gray-500 mt-1">
                       {creditos.length === 0 
-                        ? 'Todos los créditos transmitidos en las últimas 48 horas aparecerán aquí' 
+                        ? 'Todos los créditos transmitidos en los últimos 5 días aparecerán aquí'
                         : 'Intenta con otros términos de búsqueda'}
                     </p>
                   </div>
