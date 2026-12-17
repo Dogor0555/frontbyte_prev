@@ -79,8 +79,10 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
   });
   const [fechaHoraEmision, setFechaHoraEmision] = useState({
     fechaEmision: "",
-    horaEmision: ""
+    horaEmision: "",
+    modificado: false,
   });
+  const [fechaHoraEmisionKey, setFechaHoraEmisionKey] = useState(0);
   const [totalModal, setTotalModal] = useState(0);
   const [errorValidacion, setErrorValidacion] = useState("");
   const [emisorDocumento, setEmisorDocumento] = useState("");
@@ -331,6 +333,26 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
       return false;
     }
 
+    const fechaSeleccionada = fechaHoraEmision.fechaEmision?.split("T")[0];
+    const horaSeleccionada = fechaHoraEmision.horaEmision;
+    if (fechaHoraEmision.modificado && (!fechaSeleccionada || !horaSeleccionada)) {
+      const mensaje = "Debe seleccionar la fecha y hora de emisión";
+      setErrorValidacion(mensaje);
+      mostrarModalMensaje("error", "Fecha de Emisión Requerida", mensaje);
+      return false;
+    }
+
+    const ahora = new Date();
+    const salvadorTime = new Date(ahora.getTime() - (6 * 60 * 60 * 1000));
+    const fechaActual = salvadorTime.toISOString().split("T")[0];
+    const horaActual = salvadorTime.toISOString().split("T")[1].slice(0, 8);
+    if (fechaHoraEmision.modificado && (fechaSeleccionada > fechaActual || (fechaSeleccionada === fechaActual && horaSeleccionada > horaActual))) {
+      const mensaje = "La fecha y hora de emisión no pueden estar en el futuro";
+      setErrorValidacion(mensaje);
+      mostrarModalMensaje("error", "Fecha de Emisión Inválida", mensaje);
+      return false;
+    }
+
     setErrorValidacion("");
     return true;
   };
@@ -352,8 +374,12 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
       setGuardandoFactura(true); 
       
       const datosFactura = prepararDatosFactura();
-      const { fechaemision, horaemision, transaccioncontable, ...datosEstables } = datosFactura;
-      const firmaSolicitud = JSON.stringify({ datos: datosEstables, items });
+      let datosFirma = datosFactura;
+      if (!fechaHoraEmision.modificado) {
+        const { fechaemision, horaemision, ...datosSinFechaAutomatica } = datosFactura;
+        datosFirma = datosSinFechaAutomatica;
+      }
+      const firmaSolicitud = JSON.stringify({ datos: datosFirma, items });
       const idempotenciaGuardada = sessionStorage.getItem("dte_credito_idempotencia");
 
       if (!idempotenciaRef.current.clave && idempotenciaGuardada) {
@@ -522,6 +548,8 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
     setDescuentoGrabadasMonto(0);
     setDescuentoExentasMonto(0);
     setFormasPago([]);
+    setFechaHoraEmision({ fechaEmision: "", horaEmision: "", modificado: false });
+    setFechaHoraEmisionKey((key) => key + 1);
     setRetencionIVA({
       aplicar: false,
       porcentaje: 1,
@@ -560,6 +588,8 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
     setExentasSinDescuentoState(0);
     setCondicionPago("Contado");
     setFormasPago([]);
+    setFechaHoraEmision({ fechaEmision: "", horaEmision: "", modificado: false });
+    setFechaHoraEmisionKey((key) => key + 1);
     setRetencionIVA({
       aplicar: false,
       porcentaje: 1,
@@ -790,15 +820,15 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
     const totalFinal = subtotalNeto + ivaCalculado - montoRetencionIVA + montoPercepcionIVA;
 
     const ahora = new Date();
-    const offset = -6;
-    const salvadorTime = new Date(ahora.getTime() + (offset * 60 * 60 * 1000));
-    
-    const year = salvadorTime.getUTCFullYear();
-    const month = String(salvadorTime.getUTCMonth() + 1).padStart(2, '0');
-    const day = String(salvadorTime.getUTCDate()).padStart(2, '0');
-    const fechaEmision = `${year}-${month}-${day}`;
-    
-    const horaEmision = ahora.toTimeString().split(' ')[0];
+    const salvadorTime = new Date(ahora.getTime() - (6 * 60 * 60 * 1000));
+    const fechaActual = salvadorTime.toISOString().split("T")[0];
+    const horaActual = salvadorTime.toISOString().split("T")[1].slice(0, 8);
+    const fechaEmision = fechaHoraEmision.modificado
+      ? fechaHoraEmision.fechaEmision?.split("T")[0] || fechaActual
+      : fechaActual;
+    const horaEmision = fechaHoraEmision.modificado
+      ? fechaHoraEmision.horaEmision || horaActual
+      : horaActual;
 
     let formapagoValue = "Efectivo";
     if (formasPago && formasPago.length > 0) {
@@ -1499,6 +1529,16 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
 
                 actividadesEconomicas={codactividad}
               />
+
+              <div className="mb-6 rounded-lg border border-green-200 bg-green-50">
+                <FechaHoraEmision
+                  key={fechaHoraEmisionKey}
+                  onFechaHoraChange={handleFechaHoraChange}
+                />
+                <p className="px-3 pb-3 text-xs text-green-800">
+                  Si no cambia estos campos, se usará la fecha y hora actual al guardar. Hacienda registrará por separado el momento real de recepción.
+                </p>
+              </div>
 
               <div className="text-black mb-6">
                 <div className="flex items-center justify-between mb-4">
