@@ -86,6 +86,7 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
   const [emisorDocumento, setEmisorDocumento] = useState("");
   const [emisorNombre, setEmisorNombre] = useState("");
   const [tributosDetallados, setTributosDetallados] = useState({});
+  const idempotenciaRef = useRef({ firma: null, clave: null });
   
   const [retencionIVA, setRetencionIVA] = useState({
     aplicar: false,
@@ -351,6 +352,25 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
       setGuardandoFactura(true); 
       
       const datosFactura = prepararDatosFactura();
+      const { fechaemision, horaemision, transaccioncontable, ...datosEstables } = datosFactura;
+      const firmaSolicitud = JSON.stringify({ datos: datosEstables, items });
+      const idempotenciaGuardada = sessionStorage.getItem("dte_credito_idempotencia");
+
+      if (!idempotenciaRef.current.clave && idempotenciaGuardada) {
+        try {
+          idempotenciaRef.current = JSON.parse(idempotenciaGuardada);
+        } catch {
+          sessionStorage.removeItem("dte_credito_idempotencia");
+        }
+      }
+
+      if (idempotenciaRef.current.firma !== firmaSolicitud) {
+        idempotenciaRef.current = {
+          firma: firmaSolicitud,
+          clave: window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        };
+        sessionStorage.setItem("dte_credito_idempotencia", JSON.stringify(idempotenciaRef.current));
+      }
       
       if (!datosFactura.formapago) {
         mostrarModalMensaje(
@@ -368,6 +388,7 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          "Idempotency-Key": idempotenciaRef.current.clave,
         },
         credentials: "include",
         body: JSON.stringify(datosFactura)
@@ -404,6 +425,8 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
             idFacturaParaDescarga
           );
           
+          idempotenciaRef.current = { firma: null, clave: null };
+          sessionStorage.removeItem("dte_credito_idempotencia");
           reiniciarEstados();
           setShowPreviewModal(false);
         }
@@ -634,43 +657,6 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
     );
   };
 
-  const actualizarStockProductos = async (itemsFactura) => {
-    try {
-      const productosParaActualizar = itemsFactura.filter(item => 
-        item.actualizarStock && item.productoId && item.tipo === "producto"
-      );
-
-      console.log("Productos a actualizar stock:", productosParaActualizar);
-
-      for (const producto of productosParaActualizar) {
-        try {
-          const response = await fetch(`${API_BASE_URL}/productos/decrementStock/${producto.productoId}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            credentials: 'include',
-            body: JSON.stringify({ cantidad: producto.cantidad })
-          });
-
-          if (response.ok) {
-            const result = await response.json();
-            console.log(`Stock actualizado para producto ${producto.productoId}:`, result);
-          } else {
-            console.error(`Error al actualizar stock para producto ${producto.productoId}:`, response.statusText);
-          }
-        } catch (error) {
-          console.error(`Error al actualizar stock para producto ${producto.productoId}:`, error);
-        }
-      }
-
-      return true;
-    } catch (error) {
-      console.error("Error general en actualización de stock:", error);
-      throw error;
-    }
-  };
-
   const guardarDetallesFactura = async (iddtefactura) => {
     try {
       const detalles = items.map((item, index) => {
@@ -684,6 +670,11 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
 
         const tasaIVA = 0.13;
         const ivaItem = baseGravada * tasaIVA;
+        const tributos = Array.isArray(item.tributos)
+          ? item.tributos.map((tributo) => tributo.codigo === "20"
+            ? { ...tributo, valor: parseFloat(ivaItem.toFixed(2)) }
+            : tributo)
+          : item.tributos;
 
         const codigoItem = item.codigo || (item.tipo === "producto" ? `PROD-${item.id}` : `ITEM-${item.id}`);
 
@@ -701,16 +692,19 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
           ventanosuj: parseFloat(baseNoSujeta.toFixed(8)),
           ventaexenta: parseFloat(baseExenta.toFixed(8)),
           ventagravada: parseFloat(baseGravada.toFixed(8)),
-          tributos: item.tributos,
+          tributos,
           psv: 0,
           nogravado: 0.00,
-          ivaitem: parseFloat(ivaItem.toFixed(2)) 
+          ivaitem: parseFloat(ivaItem.toFixed(2)),
+          productoId: item.productoId,
+          actualizarStock: Boolean(item.actualizarStock && item.tipo === "producto"),
         };
       });
 
       const datosDetalles = {
         transmitir: true,
         idEnvio: Math.floor(1000 + Math.random() * 9000),
+        stockEnBackend: true,
         detalles: detalles,
       };
 
@@ -726,8 +720,6 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
       if (responseDetalles.ok) {
         const resultDetalles = await responseDetalles.json();
         console.log("Detalles de crédito guardados:", resultDetalles);
-        
-        await actualizarStockProductos(items);
         
         return resultDetalles;
       } else {
@@ -1268,6 +1260,11 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
             const precioNeto = precioBrutoConDescuento / 1.13;
             updatedItem.precioNeto = parseFloat(precioNeto.toFixed(4));
             updatedItem.ventaGravada = parseFloat((precioNeto * updatedItem.cantidad).toFixed(2));
+            updatedItem.tributos = Array.isArray(updatedItem.tributos)
+              ? updatedItem.tributos.map((tributo) => tributo.codigo === "20"
+                ? { ...tributo, valor: parseFloat((updatedItem.ventaGravada * 0.13).toFixed(2)) }
+                : tributo)
+              : updatedItem.tributos;
             updatedItem.descuentoGravado = parseFloat(((updatedItem.valorDescuento || 0) * updatedItem.cantidad).toFixed(2));
           } 
           else if (updatedItem.tipo === "noAfecto") {
