@@ -450,6 +450,14 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
           const numValue = typeof value === 'number' ? value : parseFloat(value);
           return numValue.toFixed(2);
         });
+        Handlebars.registerHelper('quantity', (value) => {
+          const numValue = Number(value);
+          return Number.isFinite(numValue) ? numValue.toLocaleString('es-SV', { minimumFractionDigits: 0, maximumFractionDigits: 6 }) : "0";
+        });
+        Handlebars.registerHelper('unitPrice', (value) => {
+          const numValue = Number(value);
+          return Number.isFinite(numValue) ? numValue.toLocaleString('es-SV', { minimumFractionDigits: 2, maximumFractionDigits: 8 }) : "0.00";
+        });
 
         Handlebars.registerHelper('locationText', (location) => {
           if (!location) return "";
