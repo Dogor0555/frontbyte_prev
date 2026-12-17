@@ -14,11 +14,12 @@ import TaxModal from "./components/modals/TaxModal";
 import DiscountModal from "./components/modals/DiscountModal";
 import FormaPago from "./components/FormaPago";
 import DatosEntrega from "./components/DatosAdicionalesEntrega";
-import FechaHoraEmision from "./components/FechaHoraEmision";
+import FechaHoraEmision from "../components/FechaHoraEmision";
 import VistaPreviaModal from "../dte_factura/components/modals/VistaPreviaModal";
 import MensajeModal from "./components/MensajeModal";
 import { API_BASE_URL } from "@/lib/api";
 import { validarDistritoReceptor } from "@/lib/dte/validarDistritoReceptor";
+import { resolverFechaHoraEmision } from "@/lib/dte/fechaHoraEmision";
 
 export default function SujetoExcluidoViewComplete({ initialProductos = [], initialClientes = [], user, sucursalUsuario }) {
   const { codactividad, departamentos, municipios } = useCatalogos();
@@ -670,17 +671,7 @@ export default function SujetoExcluidoViewComplete({ initialProductos = [], init
     const montoRetencionRenta = retencionRenta.aplicar ? (subtotalNeto * 0.10) : 0;
     const totalPagar = subtotalNeto - montoRetencionRenta;
     
-    const ahora = new Date();
-    
-    const offset = -6; 
-    const salvadorTime = new Date(ahora.getTime() + (offset * 60 * 60 * 1000));
-
-    const year = salvadorTime.getUTCFullYear();
-    const month = String(salvadorTime.getUTCMonth() + 1).padStart(2, '0');
-    const day = String(salvadorTime.getUTCDate()).padStart(2, '0');
-    const fechaEmision = `${year}-${month}-${day}`;
-
-    const horaEmision = ahora.toTimeString().split(' ')[0];
+    const { fechaEmision, horaEmision } = resolverFechaHoraEmision(fechaHoraEmision);
 
     let formapagoValue = "Efectivo";
     

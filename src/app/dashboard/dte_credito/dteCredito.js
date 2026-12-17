@@ -14,12 +14,13 @@ import TaxModal from "./components/modals/TaxModal";
 import DiscountModal from "./components/modals/DiscountModal";
 import FormaPago from "./components/FormaPago";
 import DatosEntrega from "./components/DatosAdicionalesEntrega";
-import FechaHoraEmision from "./components/FechaHoraEmision";
+import FechaHoraEmision from "../components/FechaHoraEmision";
 import ConfirmacionFacturaModal from "./components/modals/ConfirmacionFacturaModal";
 import VistaPreviaModal from "../dte_factura/components/modals/VistaPreviaModal";
 import MensajeModal from "./components/MensajeModal";
 import { API_BASE_URL } from "@/lib/api";
 import { validarDistritoReceptor } from "@/lib/dte/validarDistritoReceptor";
+import { resolverFechaHoraEmision } from "@/lib/dte/fechaHoraEmision";
 
 export default function FacturacionViewComplete({ initialProductos = [], initialClientes = [], user, sucursalUsuario, hasHaciendaToken, haciendaStatus }) {
   const { codactividad, departamentos, municipios } = useCatalogos();
@@ -819,16 +820,7 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
     
     const totalFinal = subtotalNeto + ivaCalculado - montoRetencionIVA + montoPercepcionIVA;
 
-    const ahora = new Date();
-    const salvadorTime = new Date(ahora.getTime() - (6 * 60 * 60 * 1000));
-    const fechaActual = salvadorTime.toISOString().split("T")[0];
-    const horaActual = salvadorTime.toISOString().split("T")[1].slice(0, 8);
-    const fechaEmision = fechaHoraEmision.modificado
-      ? fechaHoraEmision.fechaEmision?.split("T")[0] || fechaActual
-      : fechaActual;
-    const horaEmision = fechaHoraEmision.modificado
-      ? fechaHoraEmision.horaEmision || horaActual
-      : horaActual;
+    const { fechaEmision, horaEmision } = resolverFechaHoraEmision(fechaHoraEmision);
 
     let formapagoValue = "Efectivo";
     if (formasPago && formasPago.length > 0) {
@@ -1481,6 +1473,19 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
           sidebarOpen={sidebarOpen}
         />
 
+        <header className="bg-white shadow-sm">
+          <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h1 className="text-2xl font-bold text-gray-800">Comprobante de Crédito Fiscal</h1>
+              <p className="text-gray-600">Sistema de facturación electrónica</p>
+            </div>
+            <FechaHoraEmision
+              key={fechaHoraEmisionKey}
+              onFechaHoraChange={handleFechaHoraChange}
+            />
+          </div>
+        </header>
+
         <main className="flex-1 overflow-y-auto p-4">
           <div className="max-w-6xl mx-auto">
             <div className="bg-white rounded-lg shadow-md p-6 mb-6">
@@ -1529,16 +1534,6 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
 
                 actividadesEconomicas={codactividad}
               />
-
-              <div className="mb-6 rounded-lg border border-green-200 bg-green-50">
-                <FechaHoraEmision
-                  key={fechaHoraEmisionKey}
-                  onFechaHoraChange={handleFechaHoraChange}
-                />
-                <p className="px-3 pb-3 text-xs text-green-800">
-                  Si no cambia estos campos, se usará la fecha y hora actual al guardar. Hacienda registrará por separado el momento real de recepción.
-                </p>
-              </div>
 
               <div className="text-black mb-6">
                 <div className="flex items-center justify-between mb-4">

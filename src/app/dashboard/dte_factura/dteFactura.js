@@ -13,12 +13,13 @@ import TaxModal from "./components/modals/TaxModal";
 import DiscountModal from "./components/modals/DiscountModal";
 import FormaPago from "./components/FormaPago";
 import DatosEntrega from "./components/DatosAdicionalesEntrega";
-import FechaHoraEmision from "./components/FechaHoraEmision";
+import FechaHoraEmision from "../components/FechaHoraEmision";
 import ConfirmacionFacturaModal from "./components/modals/ConfirmacionFacturaModal";
 import MensajeModal from "./components/MensajeModal";
 import VistaPreviaModal from "./components/modals/VistaPreviaModal";
 import { API_BASE_URL } from "@/lib/api";
 import { validarDistritoReceptor } from "@/lib/dte/validarDistritoReceptor";
+import { resolverFechaHoraEmision } from "@/lib/dte/fechaHoraEmision";
 
 export default function FacturacionViewComplete({ initialProductos = [], initialClientes = [], user, sucursalUsuario, hasHaciendaToken, haciendaStatus }) {
   const { codactividad, departamentos, municipios, distritos } = useCatalogos();
@@ -783,16 +784,7 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
     const subtotal = sumaopesinimpues;
     const totalPagar = total;
     
-    const ahora = new Date();
-    const offset = -6;
-    const salvadorTime = new Date(ahora.getTime() + (offset * 60 * 60 * 1000));
-    
-    const year = salvadorTime.getUTCFullYear();
-    const month = String(salvadorTime.getUTCMonth() + 1).padStart(2, '0');
-    const day = String(salvadorTime.getUTCDate()).padStart(2, '0');
-    const fechaEmision = `${year}-${month}-${day}`;
-    
-    const horaEmision = ahora.toTimeString().split(' ')[0];
+    const { fechaEmision, horaEmision } = resolverFechaHoraEmision(fechaHoraEmision);
 
     let formapagoValue = "Efectivo";
     
@@ -1516,6 +1508,16 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
           onToggleSidebar={toggleSidebar}
           sidebarOpen={sidebarOpen}
         />
+
+        <header className="bg-white shadow-sm">
+          <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h1 className="text-2xl font-bold text-gray-800">Factura Electrónica</h1>
+              <p className="text-gray-600">Documento Tributario Electrónico</p>
+            </div>
+            <FechaHoraEmision onFechaHoraChange={handleFechaHoraChange} />
+          </div>
+        </header>
 
         {/* Contenido con scroll */}
         <main className="flex-1 overflow-y-auto overflow-x-hidden">

@@ -6,6 +6,8 @@ import Sidebar from "../../../components/sidebar";
 import Footer from "../../../components/footer";
 import Navbar from "../../../components/navbar";
 import MensajeModal from "../../../components/MensajeModal";
+import FechaHoraEmision from "../../../components/FechaHoraEmision";
+import { resolverFechaHoraEmision } from "@/lib/dte/fechaHoraEmision";
 import { 
   FaArrowLeft, 
   FaFileAlt, 
@@ -31,6 +33,11 @@ export default function EmitirNotaCombined({ user, hasHaciendaToken, haciendaSta
   const [montoNota, setMontoNota] = useState("");
   const [tipoNota, setTipoNota] = useState("debito");
   const [errorMonto, setErrorMonto] = useState("");
+  const [fechaHoraEmision, setFechaHoraEmision] = useState({
+    fechaEmision: "",
+    horaEmision: "",
+    modificado: false,
+  });
 
   // Estados para el modal de mensajes
   const [mostrarMensaje, setMostrarMensaje] = useState(false);
@@ -308,21 +315,13 @@ const handleGenerarNota = async () => {
       ? `${API_BASE_URL}/notasdebito`
       : `${API_BASE_URL}/notascredito`;
 
+    const { fechaEmision, horaEmision } = resolverFechaHoraEmision(fechaHoraEmision);
     const encabezadoData = {
       idcliente: idCliente,
       iddte_relacionado: factura.iddtefactura,
 
-      fechaemision: (() => {
-        const ahora = new Date();
-        const offset = -6;
-        const salvadorTime = new Date(ahora.getTime() + (offset * 60 * 60 * 1000));
-        const year = salvadorTime.getUTCFullYear();
-        const month = String(salvadorTime.getUTCMonth() + 1).padStart(2, '0');
-        const day = String(salvadorTime.getUTCDate()).padStart(2, '0');
-        return `${year}-${month}-${day}`;
-      })(),
-
-      horaemision: new Date().toTimeString().split(' ')[0].substring(0, 8),
+      fechaemision: fechaEmision,
+      horaemision: horaEmision,
       subtotal: monto.toFixed(2),
       totalapagar: total.toFixed(2),
       totalgravada: monto.toFixed(2),
@@ -584,13 +583,16 @@ const handleGenerarNota = async () => {
                 Volver a facturas
               </button>
               
-              <div className="text-center mb-6">
-                <h1 className="text-3xl font-bold text-gray-800 mb-2">
-                  Emitir Nota de {tipoNota === "debito" ? "Débito" : "Crédito"}
-                </h1>
-                <p className="text-gray-600">
-                  Complete la información para generar la nota
-                </p>
+              <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="text-center sm:text-left">
+                  <h1 className="mb-2 text-3xl font-bold text-gray-800">
+                    Emitir Nota de {tipoNota === "debito" ? "Débito" : "Crédito"}
+                  </h1>
+                  <p className="text-gray-600">
+                    Complete la información para generar la nota
+                  </p>
+                </div>
+                <FechaHoraEmision onFechaHoraChange={setFechaHoraEmision} />
               </div>
             </div>
 

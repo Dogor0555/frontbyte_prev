@@ -14,12 +14,13 @@ import TaxModal from "./components/modals/TaxModal";
 import DiscountModal from "./components/modals/DiscountModal";
 import FormaPago from "./components/FormaPago";
 import DatosEntrega from "./components/DatosAdicionalesEntrega";
-import FechaHoraEmision from "./components/FechaHoraEmision";
+import FechaHoraEmision from "../components/FechaHoraEmision";
 import ConfirmacionFacturaModal from "./components/modals/ConfirmacionFacturaModal";
 import MensajeModal from "./components/MensajeModal";
 import VistaPreviaModal from "./components/modals/VistaPreviaModal"; // Reutilizaremos el contenedor del modal
 import { API_BASE_URL } from "@/lib/api";
 import { validarDistritoReceptor } from "@/lib/dte/validarDistritoReceptor";
+import { resolverFechaHoraEmision } from "@/lib/dte/fechaHoraEmision";
 
 export default function LiquidacionViewComplete({ initialProductos = [], initialClientes = [], user, sucursalUsuario }) {
   const { codactividad, departamentos, municipios } = useCatalogos();
@@ -746,21 +747,7 @@ const descargarTicketFactura = async (idFactura) => {
     const subtotal = sumaopesinimpues;
     const totalPagar = total;
     
-    // OBTENER FECHA CORRECTA PARA EL SALVADOR (UTC-6)
-    const ahora = new Date();
-    
-    // Ajustar a zona horaria de El Salvador (UTC-6)
-    const offset = -6; // UTC-6 para El Salvador
-    const salvadorTime = new Date(ahora.getTime() + (offset * 60 * 60 * 1000));
-    
-    // Formatear fecha YYYY-MM-DD
-    const year = salvadorTime.getUTCFullYear();
-    const month = String(salvadorTime.getUTCMonth() + 1).padStart(2, '0');
-    const day = String(salvadorTime.getUTCDate()).padStart(2, '0');
-    const fechaEmision = `${year}-${month}-${day}`;
-    
-    // Formatear hora HH:MM:SS (usar la hora local ya ajustada)
-    const horaEmision = ahora.toTimeString().split(' ')[0];
+    const { fechaEmision, horaEmision } = resolverFechaHoraEmision(fechaHoraEmision);
 
     let formapagoValue = "Efectivo";
     

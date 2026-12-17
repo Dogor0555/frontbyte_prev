@@ -15,12 +15,13 @@ import TaxModal from "../dte_factura/components/modals/TaxModal";
 import DiscountModal from "../dte_factura/components/modals/DiscountModal";
 import FormaPago from "../dte_factura/components/FormaPago";
 import DatosEntrega from "../dte_factura/components/DatosAdicionalesEntrega";
-import FechaHoraEmision from "../dte_factura/components/FechaHoraEmision";
+import FechaHoraEmision from "../components/FechaHoraEmision";
 import ConfirmacionFacturaModal from "../dte_factura/components/modals/ConfirmacionFacturaModal";
 import MensajeModal from "../dte_factura/components/MensajeModal";
 import VistaPreviaModal from "../dte_factura/components/modals/VistaPreviaModal";
 import { API_BASE_URL } from "@/lib/api";
 import { validarDistritoReceptor } from "@/lib/dte/validarDistritoReceptor";
+import { resolverFechaHoraEmision } from "@/lib/dte/fechaHoraEmision";
 
 export default function FacturacionViewComplete({ initialProductos = [], initialClientes = [], user, sucursalUsuario, hasHaciendaToken, haciendaStatus, scannerMode = false }) {
   const { codactividad, departamentos, municipios } = useCatalogos();
@@ -864,16 +865,7 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
     const subtotal = sumaopesinimpues;
     const totalPagar = total;
     
-    const ahora = new Date();
-    const offset = -6;
-    const salvadorTime = new Date(ahora.getTime() + (offset * 60 * 60 * 1000));
-    
-    const year = salvadorTime.getUTCFullYear();
-    const month = String(salvadorTime.getUTCMonth() + 1).padStart(2, '0');
-    const day = String(salvadorTime.getUTCDate()).padStart(2, '0');
-    const fechaEmision = `${year}-${month}-${day}`;
-    
-    const horaEmision = ahora.toTimeString().split(' ')[0];
+    const { fechaEmision, horaEmision } = resolverFechaHoraEmision(fechaHoraEmision);
 
     let formapagoValue = "Efectivo";
     
@@ -1926,25 +1918,28 @@ export default function FacturacionViewComplete({ initialProductos = [], initial
             {/* Tarjeta principal */}
             <div className="bg-white rounded-lg shadow-md p-4 sm:p-6 mb-6">
               {scannerMode && (
-                <div className="mb-6 flex flex-col items-center gap-4 border-b border-gray-200 pb-5 text-center sm:flex-row sm:text-left">
-                  <div className="h-20 w-20 flex-shrink-0 overflow-hidden rounded-full bg-white shadow-md ring-4 ring-blue-100">
-                    <Image
-                      src={empresaLogo || logo}
-                      alt={`Logo de ${sucursalUsuario?.usuario?.nombre || sucursalUsuario?.usuario?.razonsocial || "la empresa"}`}
-                      width={80}
-                      height={80}
-                      unoptimized={Boolean(empresaLogo)}
-                      onError={() => setEmpresaLogo(null)}
-                      className="h-full w-full object-contain p-1"
-                    />
+                <div className="mb-6 flex flex-col gap-4 border-b border-gray-200 pb-5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left">
+                    <div className="h-20 w-20 flex-shrink-0 overflow-hidden rounded-full bg-white shadow-md ring-4 ring-blue-100">
+                      <Image
+                        src={empresaLogo || logo}
+                        alt={`Logo de ${sucursalUsuario?.usuario?.nombre || sucursalUsuario?.usuario?.razonsocial || "la empresa"}`}
+                        width={80}
+                        height={80}
+                        unoptimized={Boolean(empresaLogo)}
+                        onError={() => setEmpresaLogo(null)}
+                        className="h-full w-full object-contain p-1"
+                      />
+                    </div>
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-widest text-blue-600">Documento Tributario Electrónico</p>
+                      <h1 className="text-2xl font-bold text-gray-900">Factura con Escáner</h1>
+                      <p className="text-sm text-gray-600">
+                        {sucursalUsuario?.usuario?.nombre || sucursalUsuario?.usuario?.razonsocial || "Byte Fusion Soluciones"}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-widest text-blue-600">Documento Tributario Electrónico</p>
-                    <h1 className="text-2xl font-bold text-gray-900">Factura con Escáner</h1>
-                    <p className="text-sm text-gray-600">
-                      {sucursalUsuario?.usuario?.nombre || sucursalUsuario?.usuario?.razonsocial || "Byte Fusion Soluciones"}
-                    </p>
-                  </div>
+                  <FechaHoraEmision onFechaHoraChange={handleFechaHoraChange} />
                 </div>
               )}
 
