@@ -299,8 +299,55 @@ const downloadSalesReportExcel = async (report, filters) => {
     sheet.views = [{ state: "frozen", ySplit: 4 }];
   };
 
+  const addCreditPaymentsSheet = () => {
+    const rows = report.abonosCredito || [];
+    const sheet = workbook.addWorksheet("Abonos de créditos");
+    sheet.columns = [
+      { header: "Fecha de abono", key: "fecha", width: 18 },
+      { header: "Cliente", key: "cliente_nombre", width: 34 },
+      { header: "Teléfono", key: "cliente_telefono", width: 18 },
+      { header: "Venta", key: "venta_id", width: 12 },
+      { header: "Monto abonado", key: "monto", width: 18 },
+      { header: "Vendedor", key: "vendedor", width: 30 },
+      { header: "Observación", key: "observacion", width: 44 },
+    ];
+    sheet.mergeCells("A1:G1");
+    sheet.getCell("A1").value = "ABONOS A VENTAS AL CRÉDITO";
+    sheet.getCell("A1").font = { bold: true, size: 16, color: { argb: "FFFFFFFF" } };
+    sheet.getCell("A1").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF047857" } };
+    sheet.getRow(1).height = 28;
+    sheet.mergeCells("A2:G2");
+    sheet.getCell("A2").value = `Período: ${filters.fechaInicio} al ${filters.fechaFin}`;
+    sheet.getCell("A2").font = { italic: true, color: { argb: "FF4B5563" } };
+    sheet.getRow(4).values = sheet.columns.map((column) => column.header);
+    sheet.getRow(4).font = { bold: true, color: { argb: "FFFFFFFF" } };
+    sheet.getRow(4).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF047857" } };
+    rows.forEach((payment) => sheet.addRow({
+      fecha: payment.fecha ? String(payment.fecha).slice(0, 10) : "",
+      cliente_nombre: payment.cliente_nombre,
+      cliente_telefono: payment.cliente_telefono || "",
+      venta_id: payment.venta_id,
+      monto: Number(payment.monto || 0),
+      vendedor: payment.vendedor?.nombre || "",
+      observacion: payment.observacion || "",
+    }));
+    rows.forEach((_, index) => {
+      sheet.getCell(`E${5 + index}`).numFmt = '"$"#,##0.00';
+      sheet.getRow(5 + index).alignment = { vertical: "top", wrapText: true };
+    });
+    const totalRow = Math.max(5, 5 + rows.length);
+    sheet.getCell(`D${totalRow}`).value = "TOTAL";
+    sheet.getCell(`D${totalRow}`).font = { bold: true };
+    sheet.getCell(`E${totalRow}`).value = Number(report.resumen?.creditosAbonos?.totalAbonado || 0);
+    sheet.getCell(`E${totalRow}`).numFmt = '"$"#,##0.00';
+    sheet.getCell(`E${totalRow}`).font = { bold: true };
+    sheet.autoFilter = { from: "A4", to: `G${Math.max(4, 4 + rows.length)}` };
+    sheet.views = [{ state: "frozen", ySplit: 4 }];
+  };
+
   addLoansSheet();
   addPaymentsSheet();
+  addCreditPaymentsSheet();
   const buffer = await workbook.xlsx.writeBuffer();
   const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   const url = URL.createObjectURL(blob);
@@ -905,6 +952,129 @@ function TamboPayments({ journeyId, abonos = [], onSaved }) {
   );
 }
 
+function CreditPayments({ journeyId, payments = [], onSaved }) {
+  const [query, setQuery] = useState("");
+  const [sales, setSales] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [selected, setSelected] = useState(null);
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (query.trim().length < 2) {
+      setSales([]);
+      return;
+    }
+    let active = true;
+    const timeout = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const result = await api(`/creditos-pendientes?q=${encodeURIComponent(query)}`);
+        if (active) setSales(result.ventas || []);
+      } catch {
+        if (active) setSales([]);
+      } finally {
+        if (active) setSearching(false);
+      }
+    }, 300);
+    return () => { active = false; clearTimeout(timeout); };
+  }, [query]);
+
+  const selectSale = (sale) => {
+    setSelected(sale);
+    setAmount(String(sale.saldo || ""));
+  };
+
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!selected) return;
+    setSaving(true);
+    try {
+      await api(`/jornadas/${journeyId}/abonos-credito`, {
+        method: "POST",
+        body: JSON.stringify({ venta_id: selected.id, monto: Number(amount), observacion: note }),
+      });
+      addToast("Abono de crédito registrado", "success");
+      setSelected(null);
+      setAmount("");
+      setNote("");
+      setQuery("");
+      setSales([]);
+      await onSaved();
+    } catch (error) {
+      addToast(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="rounded-2xl border border-emerald-100 bg-white p-4 shadow-md sm:p-5">
+      <div className="flex items-start gap-3">
+        <span className="rounded-xl bg-emerald-100 p-3 text-emerald-700"><FaMoneyBillWave /></span>
+        <div>
+          <h2 className="text-xl font-bold text-gray-800">Abonos de ventas al crédito</h2>
+          <p className="text-sm text-gray-600">Registre pagos de clientes que deben dinero por una venta, aunque hayan entregado el cilindro vacío.</p>
+        </div>
+      </div>
+      {payments.length > 0 && (
+        <div className="mt-4 space-y-2">
+          <p className="text-sm font-black text-slate-700">Abonos de crédito de hoy</p>
+          {payments.map((item) => (
+            <div key={item.id} className="flex items-center justify-between gap-3 rounded-xl border border-emerald-100 bg-emerald-50 p-3">
+              <div className="min-w-0">
+                <p className="break-words font-bold text-slate-900">{item.venta?.cliente_nombre || "Cliente"}</p>
+                <p className="text-xs text-slate-500">Venta #{item.venta_id}{item.observacion ? ` · ${item.observacion}` : ""}</p>
+              </div>
+              <p className="shrink-0 font-black text-emerald-800">{currency(item.monto)}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="mt-4">
+        <label className="text-sm font-semibold text-slate-700">Buscar cliente con saldo de venta al crédito
+          <input value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }} placeholder="Nombre o teléfono" className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-3 text-base outline-none focus:border-emerald-500" />
+        </label>
+        {searching && <p className="mt-2 text-sm text-slate-500">Buscando...</p>}
+        {!searching && query.trim().length >= 2 && !sales.length && <p className="mt-2 text-sm text-slate-500">No hay ventas al crédito con saldo para ese cliente.</p>}
+        {sales.length > 0 && (
+          <div className="mt-2 space-y-2">
+            {sales.map((sale) => (
+              <button type="button" key={sale.id} onClick={() => selectSale(sale)} className={`w-full rounded-xl border p-3 text-left ${selected?.id === sale.id ? "border-emerald-500 bg-emerald-50" : "border-slate-200 bg-white hover:bg-slate-50"}`}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="break-words font-bold text-slate-900">{sale.cliente_nombre}</p>
+                    <p className="text-xs text-slate-500">Venta #{sale.id} · crédito original {currency(sale.monto_credito)} · abonado {currency(sale.monto_abonado)}</p>
+                  </div>
+                  <div className="shrink-0 text-right"><p className="text-xs text-slate-500">Saldo</p><p className="font-black text-emerald-800">{currency(sale.saldo)}</p></div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {selected && (
+        <form onSubmit={submit} className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
+          <p className="font-bold text-emerald-950">{selected.cliente_nombre} · saldo {currency(selected.saldo)}</p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="text-sm font-semibold text-slate-700">Monto del abono
+              <input type="number" min="0.01" max={selected.saldo} step="0.01" inputMode="decimal" required value={amount} onChange={(event) => setAmount(event.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-3 text-base" />
+            </label>
+            <label className="text-sm font-semibold text-slate-700">Observación (opcional)
+              <input value={note} onChange={(event) => setNote(event.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-3 text-base" />
+            </label>
+          </div>
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+            <button type="submit" disabled={saving} className="w-full rounded-lg bg-emerald-700 px-5 py-3 font-bold text-white hover:bg-emerald-800 disabled:opacity-50 sm:w-auto">{saving ? "Guardando..." : "Registrar abono"}</button>
+            <button type="button" onClick={() => setSelected(null)} className="w-full rounded-lg border border-slate-300 bg-white px-5 py-3 font-bold text-slate-700 hover:bg-slate-50 sm:w-auto">Cancelar</button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
 function SellerView({ context }) {
   const [journey, setJourney] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -961,17 +1131,19 @@ function SellerView({ context }) {
           <div className="min-w-0 rounded-xl border border-gray-100 bg-gray-50 p-4 sm:min-w-64"><p className="text-xs font-semibold uppercase tracking-wider text-gray-500">Saldo inicial</p><p className="text-3xl font-black text-gray-800">{currency(journey.saldo_inicial)}</p>{!journey.saldo_registrado_por && <p className="mt-2 text-xs text-blue-700">Pendiente de la administración</p>}{journey.saldo_registrado_por && !journey.saldo_confirmado_at && <button onClick={confirmBalance} className="mt-3 w-full rounded-lg bg-blue-600 px-4 py-3 font-bold text-white transition-colors hover:bg-blue-700">Confirmar recibido</button>}{journey.saldo_confirmado_at && <p className="mt-2 flex items-center gap-2 text-xs text-emerald-700"><FaCheck /> Confirmado</p>}</div>
         </div>
       </section>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <Stat label="35 lb" value={journey.totales.cilindros_35} />
         <Stat label="25 lb" value={journey.totales.cilindros_25} tone="amber" />
         <Stat label="Efectivo ventas" value={currency(journey.totales.efectivo_ventas)} tone="emerald" />
-        <Stat label="Abonos tambos" value={currency(journey.totales.efectivo_abonos)} tone="violet" />
+        <Stat label="Abonos tambos" value={currency(journey.totales.abonos_tambos)} tone="violet" />
+        <Stat label="Abonos crédito" value={currency(journey.totales.abonos_credito)} tone="emerald" />
         <Stat label="A entregar" value={currency(journey.totales.efectivo_esperado_preliminar)} tone="rose" />
       </div>
       {!context.configurations?.length && <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 font-semibold text-blue-800">La administración debe configurar los productos antes de registrar ventas.</div>}
       {canEdit && context.configurations?.length > 0 && <SaleForm configurations={context.configurations} journeyId={journey.id} subsidyAmount={context.settings?.monto_subsidio ?? 8.04} onSaved={load} />}
       {canEdit && <ExpenseForm journeyId={journey.id} onSaved={load} />}
       {canEdit && <TamboPayments journeyId={journey.id} abonos={journey.abonos || []} onSaved={load} />}
+      {canEdit && <CreditPayments journeyId={journey.id} payments={journey.abonos_credito || []} onSaved={load} />}
 
       <div className="grid min-w-0 gap-4 lg:grid-cols-2 sm:gap-5">
         <section className="rounded-3xl border bg-white p-5 shadow-sm">
@@ -1004,7 +1176,7 @@ function AdminJourneyCard({ journey, onChanged }) {
   return (
     <article className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-blue-600">Vendedor</p><h3 className="text-xl font-black text-slate-900">{journey.vendedor?.nombre}</h3><p className="mt-1 text-xs font-semibold text-slate-500">{formatDate(journey.fecha)}</p></div><div className="flex flex-col items-end gap-2"><StatusBadge status={journey.estado} /><button onClick={() => downloadJourneyExcel(journey)} className="flex items-center gap-2 rounded-xl bg-emerald-100 px-3 py-2 text-xs font-black text-emerald-800"><FaFileExcel /> Exportar Excel</button></div></div>
-      <div className="mt-4 grid grid-cols-2 gap-3"><Stat label="35 lb" value={journey.totales.cilindros_35} /><Stat label="25 lb" value={journey.totales.cilindros_25} tone="amber" /><Stat label="Efectivo" value={currency(journey.totales.efectivo_ventas)} tone="emerald" /><Stat label="Abonos" value={currency(journey.totales.efectivo_abonos)} tone="violet" /><Stat label="Esperado" value={currency(journey.totales.efectivo_esperado)} tone="rose" /></div>
+      <div className="mt-4 grid grid-cols-2 gap-3"><Stat label="35 lb" value={journey.totales.cilindros_35} /><Stat label="25 lb" value={journey.totales.cilindros_25} tone="amber" /><Stat label="Efectivo ventas" value={currency(journey.totales.efectivo_ventas)} tone="emerald" /><Stat label="Abonos tambos" value={currency(journey.totales.abonos_tambos)} tone="violet" /><Stat label="Abonos crédito" value={currency(journey.totales.abonos_credito)} tone="emerald" /><Stat label="Esperado" value={currency(journey.totales.efectivo_esperado)} tone="rose" /></div>
       <div className="mt-4 space-y-2">
         <p className="text-sm font-black text-slate-700">Ventas y clientes</p>
         {(journey.ventas || []).filter((sale) => sale.estado === "ACTIVA").map((sale) => (
@@ -1027,6 +1199,7 @@ function AdminJourneyCard({ journey, onChanged }) {
       {!journey.saldo_confirmado_at && journey.estado === "ABIERTA" && <div className="mt-4 rounded-2xl bg-blue-50 p-4"><p className="mb-2 text-sm font-bold text-blue-950">Saldo inicial entregado</p><div className="flex gap-2"><input type="number" min="0" step="0.01" value={balance} onChange={(event) => setBalance(event.target.value)} className="min-w-0 flex-1 rounded-xl border px-3 py-2" /><button onClick={setOpening} className="rounded-xl bg-blue-950 px-4 font-bold text-white">Registrar</button></div></div>}
       <div className="mt-4 space-y-2"><p className="text-sm font-black text-slate-700">Gastos</p>{(journey.gastos || []).map((expense) => <div key={expense.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3"><div><p className="text-sm font-bold">{expense.concepto} · {currency(expense.valor)}</p><StatusBadge status={expense.estado} /></div>{expense.estado === "PENDIENTE" && <div className="flex gap-2"><button onClick={() => review(expense, "APROBADO")} className="rounded-lg bg-emerald-100 p-2 text-emerald-700"><FaCheck /></button><button onClick={() => review(expense, "RECHAZADO")} className="rounded-lg bg-rose-100 p-2 text-rose-700"><FaTimes /></button></div>}</div>)}{!journey.gastos?.length && <p className="text-sm text-slate-400">Sin gastos reportados.</p>}</div>
       {journey.abonos?.length > 0 && <div className="mt-4 space-y-2"><p className="text-sm font-black text-slate-700">Abonos de tambos</p>{journey.abonos.map((item) => <div key={item.id} className="flex items-center justify-between gap-3 rounded-xl border border-violet-100 bg-violet-50 p-3"><div className="min-w-0"><p className="break-words text-sm font-bold text-slate-900">{item.prestamo?.cliente_nombre || "Cliente"}</p><p className="text-xs text-slate-500">{item.prestamo?.presentacion ? formatPresentation(item.prestamo.presentacion) : ""}{item.observacion ? ` · ${item.observacion}` : ""}</p></div><p className="shrink-0 font-black text-violet-800">{currency(item.monto)}</p></div>)}</div>}
+      {journey.abonos_credito?.length > 0 && <div className="mt-4 space-y-2"><p className="text-sm font-black text-slate-700">Abonos a ventas al crédito</p>{journey.abonos_credito.map((item) => <div key={item.id} className="flex items-center justify-between gap-3 rounded-xl border border-emerald-100 bg-emerald-50 p-3"><div className="min-w-0"><p className="break-words text-sm font-bold text-slate-900">{item.venta?.cliente_nombre || "Cliente"}</p><p className="text-xs text-slate-500">Venta #{item.venta_id}{item.observacion ? ` · ${item.observacion}` : ""}</p></div><p className="shrink-0 font-black text-emerald-800">{currency(item.monto)}</p></div>)}</div>}
       {journey.estado === "ENVIADA" && <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4"><p className="font-bold text-gray-800">Recibir efectivo</p><p className="text-xs text-gray-600">Vendedor reportó {currency(journey.ultimo_corte?.efectivo_reportado)}</p><input type="number" min="0" step="0.01" value={received} onChange={(event) => setReceived(event.target.value)} placeholder="Efectivo recibido" className="mt-3 w-full rounded-lg border border-gray-300 px-3 py-3" /><textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Justificación si existe diferencia" className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-3" rows="2" /><button onClick={close} className="mt-2 w-full rounded-lg bg-blue-600 px-4 py-3 font-bold text-white hover:bg-blue-700">Recibir y cerrar</button></div>}
       {journey.estado === "CERRADA" && <div className="mt-4 rounded-2xl bg-slate-100 p-4"><p className="font-bold">Recibido: {currency(journey.ultimo_corte?.efectivo_recibido)}</p><p className={`text-sm font-bold ${Number(journey.ultimo_corte?.diferencia) < 0 ? "text-rose-600" : "text-emerald-700"}`}>Diferencia: {currency(journey.ultimo_corte?.diferencia)}</p><button onClick={reopen} className="mt-3 text-sm font-bold text-blue-700">Reabrir con autorización</button></div>}
     </article>
@@ -1271,11 +1444,43 @@ function TamboPaymentsReportSection({ payments = [], summary = {} }) {
   );
 }
 
+function CreditPaymentsReportSection({ payments = [], summary = {} }) {
+  return (
+    <section className="overflow-hidden rounded-2xl border border-emerald-100 bg-white shadow-md">
+      <div className="border-b border-emerald-100 bg-emerald-50 p-4 sm:p-5">
+        <h2 className="text-xl font-bold text-gray-800">Abonos a ventas al crédito</h2>
+        <p className="text-sm text-gray-600">Pagos recibidos para reducir el saldo de ventas al crédito.</p>
+        <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold">
+          <span>{summary.abonos || 0} abonos</span>
+          <span className="text-emerald-800">Total abonado: {currency(summary.totalAbonado)}</span>
+        </div>
+      </div>
+      {!payments.length ? <p className="p-8 text-center text-sm text-slate-500">No hay abonos de crédito en este período.</p> : (
+        <div className="divide-y">
+          {payments.map((payment) => (
+            <article key={payment.id} className="p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold uppercase text-emerald-700">{payment.fecha ? formatDate(String(payment.fecha).slice(0, 10)) : ""}</p>
+                  <h3 className="break-words font-black text-slate-900">{payment.cliente_nombre}</h3>
+                  <p className="text-sm text-slate-500">Venta #{payment.venta_id} · {payment.vendedor?.nombre || ""}</p>
+                  {payment.observacion && <p className="mt-1 text-sm text-slate-600">{payment.observacion}</p>}
+                </div>
+                <p className="shrink-0 text-lg font-black text-emerald-800">{currency(payment.monto)}</p>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function AdminSalesReport({ sellers = [] }) {
   const today = todayInElSalvador();
   const initialFilters = { fechaInicio: `${today.slice(0, 8)}01`, fechaFin: today, idempleado: "", q: "" };
   const [filters, setFilters] = useState(initialFilters);
-  const [result, setResult] = useState({ ventas: [], creditos: [], prestamos: [], abonos: [], vendedores: sellers, resumen: {} });
+  const [result, setResult] = useState({ ventas: [], creditos: [], prestamos: [], abonos: [], abonosCredito: [], vendedores: sellers, resumen: {} });
   const [loading, setLoading] = useState(false);
   const [hasGenerated, setHasGenerated] = useState(false);
   const [reportError, setReportError] = useState("");
@@ -1313,6 +1518,7 @@ function AdminSalesReport({ sellers = [] }) {
         <SalesReportSection title="Ventas al crédito" description="Ventas que contienen un monto pendiente a crédito." rows={result.creditos} summary={result.resumen?.creditos} credit />
         <LoansReportSection loans={result.prestamos || []} summary={result.resumen?.tambos || {}} />
         <TamboPaymentsReportSection payments={result.abonos || []} summary={result.resumen?.tambos || {}} />
+        <CreditPaymentsReportSection payments={result.abonosCredito || []} summary={result.resumen?.creditosAbonos || {}} />
       </>}
     </div>
   );
