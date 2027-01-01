@@ -1801,8 +1801,8 @@ function WarehouseConfiguration({ context, onSaved }) {
   );
 }
 
-function AdminView({ context, reloadContext }) {
-  const [view, setView] = useState("daily");
+function AdminView({ context, reloadContext, initialView = "daily" }) {
+  const [view, setView] = useState(initialView);
   const [date, setDate] = useState(todayInElSalvador());
   const [journeys, setJourneys] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1812,7 +1812,7 @@ function AdminView({ context, reloadContext }) {
   const totals = journeys.reduce((result, item) => ({ sellers: result.sellers + 1, sales: result.sales + Number(item.totales.ventas), cash: result.cash + Number(item.totales.efectivo_ventas), closed: result.closed + (item.estado === "CERRADA" ? 1 : 0) }), { sellers: 0, sales: 0, cash: 0, closed: 0 });
   return (
     <div className="space-y-5">
-      {!context.inventario_bodegas_configurado && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><p className="font-black">Configuración inicial de bodegas pendiente</p><p className="mt-1">Configure las bodegas y autorice a los vendedores en la pestaña Bodegas. Después distribuya el inventario actual en Control de cilindros.</p><a href="/dashboard/gas/inventario" className="mt-2 inline-block font-black text-blue-700 underline">Ir a distribuir inventario</a></div>}
+      {!context.inventario_bodegas_configurado && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><p className="font-black">Configuración inicial de bodegas pendiente</p><p className="mt-1">Configure las bodegas y autorice a los vendedores. Después distribuya el inventario actual en Control de cilindros.</p><a href="/dashboard/gas/bodegas" className="mt-2 mr-4 inline-block font-black text-blue-700 underline">Abrir configuración de bodegas</a><a href="/dashboard/gas/inventario" className="mt-2 inline-block font-black text-blue-700 underline">Ir a distribuir inventario</a></div>}
       <section className="rounded-2xl bg-blue-600 p-4 text-white shadow-md sm:p-6"><div className="flex min-w-0 flex-col gap-4 md:flex-row md:items-end md:justify-between"><div className="min-w-0"><p className="font-semibold text-blue-100">Control de caja</p><h1 className="mt-1 text-2xl font-bold sm:text-3xl">Panel de administración</h1><p className="mt-2 text-sm text-blue-100">Revise la operación diaria, bodegas, historial y reportes.</p></div>{view === "daily" && <label className="block shrink-0 text-sm font-semibold">Fecha<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="mt-1 block max-w-full rounded-lg border-0 px-3 py-3 text-gray-900" /></label>}</div><div className="mt-5 grid grid-cols-1 gap-1 rounded-xl bg-blue-700/60 p-1 sm:inline-flex sm:w-auto sm:flex-wrap"><button onClick={() => setView("daily")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "daily" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Operación diaria</button><button onClick={() => setView("warehouses")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "warehouses" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Bodegas</button><button onClick={() => setView("history")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "history" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Historial</button><button onClick={() => setView("sales")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "sales" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Reporte de ventas</button><button onClick={() => setView("locations")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "locations" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Ubicaciones GPS</button></div></section>
       {view === "daily" ? <>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4"><Stat label="Vendedores activos" value={totals.sellers} /><Stat label="Monto vendido" value={currency(totals.sales)} tone="amber" /><Stat label="Efectivo ventas" value={currency(totals.cash)} tone="emerald" /><Stat label="Cortes cerrados" value={`${totals.closed}/${totals.sellers}`} tone="rose" /></div>
@@ -1825,7 +1825,7 @@ function AdminView({ context, reloadContext }) {
   );
 }
 
-export default function GasControl({ user, hasHaciendaToken, haciendaStatus }) {
+export default function GasControl({ user, hasHaciendaToken, haciendaStatus, initialView = "daily" }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [context, setContext] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -1836,7 +1836,7 @@ export default function GasControl({ user, hasHaciendaToken, haciendaStatus }) {
       <Sidebar sidebarOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="sticky top-0 z-30 border-b bg-white/90 backdrop-blur"><Navbar user={user} hasHaciendaToken={hasHaciendaToken} haciendaStatus={haciendaStatus} onToggleSidebar={() => setSidebarOpen((open) => !open)} sidebarOpen={sidebarOpen} /></div>
-        <main className="flex-1 overflow-y-auto"><div className="mx-auto max-w-7xl p-4 md:p-6">{loading || !context ? <div className="p-10 text-center">Cargando módulo...</div> : context.role === "admin" ? <AdminView context={context} reloadContext={loadContext} /> : <SellerView context={context} />}</div><Footer /></main>
+        <main className="flex-1 overflow-y-auto"><div className="mx-auto max-w-7xl p-4 md:p-6">{loading || !context ? <div className="p-10 text-center">Cargando módulo...</div> : context.role === "admin" ? <AdminView context={context} reloadContext={loadContext} initialView={initialView} /> : <SellerView context={context} />}</div><Footer /></main>
       </div>
     </div>
   );

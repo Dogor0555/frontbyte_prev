@@ -306,7 +306,7 @@ function InitialWarehouseDistribution({ day, onSaved }) {
         </div>
       </div>
       {!warehouses.length ? (
-        <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm font-semibold text-blue-900">Primero vaya a Control de Gas → Bodegas para crear las bodegas y asignar vendedores.</div>
+        <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm font-semibold text-blue-900">Primero cree las bodegas y asigne vendedores desde <a href="/dashboard/gas/bodegas" className="font-black underline">Configuración de bodegas</a>.</div>
       ) : (
         <>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
