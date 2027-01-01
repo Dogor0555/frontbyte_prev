@@ -231,7 +231,7 @@ function LoansPanel({ loans, onSaved }) {
     <section className="rounded-3xl border bg-white p-5 shadow-sm">
       <div className="mb-4 flex items-center gap-3"><span className="rounded-xl bg-violet-100 p-3 text-violet-700"><FaUndo /></span><div><h2 className="text-lg font-black">Cilindros prestados</h2><p className="text-sm text-slate-500">Seguimiento hasta devolución o cobro.</p></div></div>
       <div className="grid gap-3 md:grid-cols-2">
-        {loans.map((loan) => <div key={loan.id} className="rounded-2xl border p-4"><div className="flex items-start justify-between gap-3"><div><p className="font-black">{loan.cliente_nombre}</p><p className="text-xs text-slate-500">{loan.cliente_telefono || "Sin teléfono"} · {presentation(loan.presentacion)}</p></div><StateBadge value={loan.estado} /></div><p className="mt-3 text-2xl font-black text-blue-950">{loan.cantidad_pendiente} <span className="text-sm font-semibold text-slate-500">pendientes</span></p><p className="mt-1 text-sm font-semibold text-slate-600">Abonado: {currency(loan.monto_abonado)} · Saldo: {currency(loan.saldo)}</p><div className="mt-3 flex gap-2"><button onClick={() => returnLoan(loan)} className="flex-1 rounded-xl bg-emerald-100 px-3 py-2 text-sm font-black text-emerald-800">Devolver</button><button onClick={() => chargeLoan(loan)} className="flex-1 rounded-xl bg-violet-100 px-3 py-2 text-sm font-black text-violet-800">Cobrar</button></div></div>)}
+         {loans.map((loan) => <div key={loan.id} className="rounded-2xl border p-4"><div className="flex items-start justify-between gap-3"><div><p className="font-black">{loan.cliente_nombre}</p><p className="text-xs text-slate-500">{loan.cliente_telefono || "Sin teléfono"} · {presentation(loan.presentacion)}{loan.bodega?.nombre ? ` · ${loan.bodega.nombre}` : ""}</p></div><StateBadge value={loan.estado} /></div><p className="mt-3 text-2xl font-black text-blue-950">{loan.cantidad_pendiente} <span className="text-sm font-semibold text-slate-500">pendientes</span></p><p className="mt-1 text-sm font-semibold text-slate-600">Abonado: {currency(loan.monto_abonado)} · Saldo: {currency(loan.saldo)}</p><div className="mt-3 flex gap-2"><button onClick={() => returnLoan(loan)} className="flex-1 rounded-xl bg-emerald-100 px-3 py-2 text-sm font-black text-emerald-800">Devolver</button><button onClick={() => chargeLoan(loan)} className="flex-1 rounded-xl bg-violet-100 px-3 py-2 text-sm font-black text-violet-800">Cobrar</button></div></div>)}
         {!loans.length && <p className="text-sm text-slate-500">No hay cilindros pendientes.</p>}
       </div>
     </section>
@@ -251,24 +251,137 @@ function MovementsPanel({ movements }) {
   );
 }
 
+function InitialWarehouseDistribution({ day, onSaved }) {
+  const warehouses = day.bodegas || [];
+  const stock = day.inventario_actual || { llenos_35: 0, vacios_35: 0, llenos_25: 0, vacios_25: 0 };
+  const [allocations, setAllocations] = useState(() => warehouses.map((warehouse, index) => ({
+    bodega_id: Number(warehouse.id),
+    llenos_35: index === 0 ? Number(stock.llenos_35 || 0) : 0,
+    vacios_35: index === 0 ? Number(stock.vacios_35 || 0) : 0,
+    llenos_25: index === 0 ? Number(stock.llenos_25 || 0) : 0,
+    vacios_25: index === 0 ? Number(stock.vacios_25 || 0) : 0,
+  })));
+  const [loanAssignments, setLoanAssignments] = useState(() => (day.prestamos_sin_bodega || []).map((loan) => ({
+    prestamo_id: Number(loan.id),
+    bodega_id: Number(warehouses[0]?.id || 0),
+  })));
+  const [saving, setSaving] = useState(false);
+  const totals = allocations.reduce((result, item) => ({
+    llenos_35: result.llenos_35 + Number(item.llenos_35 || 0),
+    vacios_35: result.vacios_35 + Number(item.vacios_35 || 0),
+    llenos_25: result.llenos_25 + Number(item.llenos_25 || 0),
+    vacios_25: result.vacios_25 + Number(item.vacios_25 || 0),
+  }), { llenos_35: 0, vacios_35: 0, llenos_25: 0, vacios_25: 0 });
+  const balanced = Object.keys(stock).every((key) => Number(totals[key] || 0) === Number(stock[key] || 0));
+
+  const update = (warehouseId, field, value) => setAllocations((previous) => previous.map((item) => (
+    item.bodega_id === Number(warehouseId) ? { ...item, [field]: value === "" ? "" : Number(value) } : item
+  )));
+  const updateLoanWarehouse = (loanId, warehouseId) => setLoanAssignments((previous) => previous.map((item) => (
+    item.prestamo_id === Number(loanId) ? { ...item, bodega_id: Number(warehouseId) } : item
+  )));
+
+  const save = async () => {
+    if (!warehouses.length) return addToast("Primero configure las bodegas y asigne vendedores", "error");
+    if (!balanced) return addToast("La suma debe conservar el inventario total actual", "error");
+    setSaving(true);
+    try {
+      await api("/bodegas/distribuir-inicio", { method: "POST", body: JSON.stringify({ fecha: day.fecha, bodegas: allocations, prestamos: loanAssignments }) });
+      addToast("Inventario inicial distribuido por bodega", "success");
+      await onSaved();
+    } catch (error) {
+      addToast(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="rounded-3xl border border-amber-200 bg-white p-5 shadow-md sm:p-6">
+      <div className="flex items-start gap-3">
+        <span className="rounded-xl bg-amber-100 p-3 text-amber-700"><FaBox /></span>
+        <div>
+          <h2 className="text-xl font-black text-slate-900">Distribuir el inventario inicial por bodega</h2>
+          <p className="mt-1 text-sm text-slate-600">Reparta las existencias actuales entre las bodegas. La suma debe conservar exactamente el inventario que ya tenía la sucursal; los movimientos e historial existentes se mantienen.</p>
+        </div>
+      </div>
+      {!warehouses.length ? (
+        <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm font-semibold text-blue-900">Primero vaya a Control de Gas → Bodegas para crear las bodegas y asignar vendedores.</div>
+      ) : (
+        <>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {warehouses.map((warehouse, index) => (
+              <article key={warehouse.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <h3 className="font-black text-slate-900">{warehouse.codigo} · {warehouse.nombre}</h3>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  {[["llenos_35", "35 lb llenos"], ["vacios_35", "35 lb vacíos"], ["llenos_25", "25 lb llenos"], ["vacios_25", "25 lb vacíos"]].map(([field, label]) => (
+                    <label key={field} className="text-xs font-bold text-slate-600">{label}
+                      <input type="number" min="0" step="1" value={allocations[index]?.[field] ?? 0} onChange={(event) => update(warehouse.id, field, event.target.value)} className="mt-1 w-full rounded-lg border bg-white px-3 py-2 text-base text-slate-900" />
+                    </label>
+                  ))}
+                </div>
+              </article>
+            ))}
+          </div>
+          <div className={`mt-4 rounded-xl border p-4 text-sm ${balanced ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-rose-200 bg-rose-50 text-rose-900"}`}>
+            <p className="font-black">Resumen distribuido vs. inventario actual</p>
+            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {[["llenos_35", "35 llenos"], ["vacios_35", "35 vacíos"], ["llenos_25", "25 llenos"], ["vacios_25", "25 vacíos"]].map(([field, label]) => (
+                <p key={field}>{label}: <b>{totals[field]}</b> / {Number(stock[field] || 0)}</p>
+              ))}
+            </div>
+          </div>
+          {day.prestamos_sin_bodega?.length > 0 && (
+            <div className="mt-4 rounded-2xl border border-violet-200 bg-violet-50 p-4">
+              <h3 className="font-black text-violet-950">Ubique los tambos prestados pendientes</h3>
+              <p className="mt-1 text-xs text-violet-800">Como el sistema anterior no guardaba la bodega de origen, asigne cada préstamo. Así, si el cliente devuelve el vacío, se sumará a la bodega correcta.</p>
+              <div className="mt-3 space-y-2">
+                {day.prestamos_sin_bodega.map((loan) => (
+                  <label key={loan.id} className="grid gap-2 rounded-xl border border-violet-100 bg-white p-3 sm:grid-cols-[1fr_1fr] sm:items-center">
+                    <span className="text-sm font-semibold text-slate-800">{loan.cliente_nombre} · {loan.cantidad_pendiente} × {loan.presentacion === "35_LB" ? "35 lb" : "25 lb"}</span>
+                    <select value={loanAssignments.find((item) => item.prestamo_id === Number(loan.id))?.bodega_id || ""} onChange={(event) => updateLoanWarehouse(loan.id, event.target.value)} className="rounded-lg border px-3 py-2 text-sm">
+                      <option value="" disabled>Seleccione bodega de origen</option>
+                      {warehouses.map((warehouse) => <option key={warehouse.id} value={warehouse.id}>{warehouse.codigo} · {warehouse.nombre}</option>)}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+          <button type="button" onClick={save} disabled={saving || !balanced || !warehouses.length} className="mt-4 rounded-xl bg-blue-700 px-5 py-3 font-black text-white hover:bg-blue-800 disabled:opacity-50">{saving ? "Guardando distribución..." : "Confirmar distribución"}</button>
+        </>
+      )}
+    </section>
+  );
+}
+
 export default function InventoryControl({ user, hasHaciendaToken, haciendaStatus }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [date, setDate] = useState(todayInElSalvador());
+  const [bodegaId, setBodegaId] = useState("");
   const [day, setDay] = useState(null);
   const [loans, setLoans] = useState([]);
   const [loading, setLoading] = useState(true);
-  const load = async () => {
+  const load = async (requestedBodega = bodegaId) => {
     setLoading(true);
     try {
-      const [dayData, loanData] = await Promise.all([api(`/dia?fecha=${date}`), api("/prestamos")]);
+      const query = new URLSearchParams({ fecha: date });
+      if (requestedBodega) query.set("bodega_id", requestedBodega);
+      const dayData = await api(`/dia?${query.toString()}`);
       setDay(dayData);
-      setLoans(loanData);
+      if (dayData.configuracion_bodegas_pendiente) {
+        setLoans([]);
+      } else {
+        const selectedId = String(dayData.bodega_id || "");
+        if (selectedId && selectedId !== String(requestedBodega || "")) setBodegaId(selectedId);
+        setLoans(await api(`/prestamos?bodega_id=${encodeURIComponent(selectedId)}`));
+      }
     } catch (error) { addToast(error.message, "error"); }
     finally { setLoading(false); }
   };
-  // Reload inventory whenever its selected business date changes.
+  // Reload inventory whenever the business date or selected warehouse changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { load(); }, [date]);
+  useEffect(() => { load(bodegaId); }, [date, bodegaId]);
   const hasNegativeExpected = day && Object.values(day.esperado || {}).some((value) => Number(value) < 0);
   return (
     <div className="flex h-screen overflow-hidden bg-gray-50 text-gray-800">
@@ -277,13 +390,14 @@ export default function InventoryControl({ user, hasHaciendaToken, haciendaStatu
         <div className="sticky top-0 z-30 border-b bg-white/90 backdrop-blur"><Navbar user={user} hasHaciendaToken={hasHaciendaToken} haciendaStatus={haciendaStatus} onToggleSidebar={() => setSidebarOpen((open) => !open)} sidebarOpen={sidebarOpen} /></div>
         <main className="flex-1 overflow-y-auto">
           <div className="mx-auto max-w-7xl space-y-5 p-4 md:p-6">
-            <section className="rounded-2xl bg-blue-600 p-4 text-white shadow-md sm:p-6 md:flex md:items-end md:justify-between"><div className="min-w-0"><p className="font-semibold text-blue-100">Inventario general por sucursal</p><h1 className="mt-1 text-2xl font-bold sm:text-3xl">Control de cilindros</h1><div className="mt-3">{day && <StateBadge value={day.estado} />}</div></div><div className="mt-4 flex min-w-0 items-end gap-2 md:mt-0"><label className="min-w-0 flex-1 text-sm font-semibold sm:flex-none">Fecha<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="mt-1 block w-full max-w-full rounded-lg border-0 px-3 py-3 text-gray-900 sm:w-auto" /></label><button onClick={load} aria-label="Actualizar inventario" className="shrink-0 rounded-lg bg-white/15 p-3 text-white hover:bg-white/25"><FaSyncAlt /></button></div></section>
-            {loading || !day ? <div className="p-12 text-center text-slate-500">Cargando inventario...</div> : <>
+            <section className="rounded-2xl bg-blue-600 p-4 text-white shadow-md sm:p-6 md:flex md:items-end md:justify-between"><div className="min-w-0"><p className="font-semibold text-blue-100">Inventario separado por bodega</p><h1 className="mt-1 text-2xl font-bold sm:text-3xl">Control de cilindros</h1><div className="mt-3">{day && !day.configuracion_bodegas_pendiente && <StateBadge value={day.estado} />}</div></div><div className="mt-4 flex min-w-0 flex-wrap items-end gap-2 md:mt-0"><label className="min-w-0 flex-1 text-sm font-semibold sm:flex-none">Fecha<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="mt-1 block w-full max-w-full rounded-lg border-0 px-3 py-3 text-gray-900 sm:w-auto" /></label>{day && !day.configuracion_bodegas_pendiente && day.bodegas?.length > 0 && <label className="min-w-0 flex-1 text-sm font-semibold sm:flex-none">Bodega<select value={bodegaId || String(day.bodega_id)} onChange={(event) => setBodegaId(event.target.value)} className="mt-1 block w-full max-w-full rounded-lg border-0 px-3 py-3 text-gray-900 sm:min-w-52">{day.bodegas.map((warehouse) => <option key={warehouse.id} value={warehouse.id}>{warehouse.codigo} · {warehouse.nombre}</option>)}</select></label>}<button onClick={() => load()} aria-label="Actualizar inventario" className="shrink-0 rounded-lg bg-white/15 p-3 text-white hover:bg-white/25"><FaSyncAlt /></button></div></section>
+            {loading || !day ? <div className="p-12 text-center text-slate-500">Cargando inventario...</div> : day.configuracion_bodegas_pendiente ? <InitialWarehouseDistribution key={`setup-${day.fecha}-${day.bodegas?.length || 0}`} day={day} onSaved={() => load("")} /> : <>
+              {day.resumen_bodegas?.length > 0 && <section className="rounded-2xl border border-blue-100 bg-white p-4 shadow-sm"><div className="mb-3 flex items-center justify-between gap-3"><h2 className="font-black text-slate-900">Existencias por bodega · {day.fecha}</h2><span className="text-xs text-slate-500">Seleccione una para administrar sus movimientos</span></div><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{day.resumen_bodegas.map((warehouse) => <button key={warehouse.id} type="button" onClick={() => setBodegaId(String(warehouse.id))} className={`rounded-2xl border p-3 text-left transition ${Number(day.bodega_id) === Number(warehouse.id) ? "border-blue-500 bg-blue-50" : "border-slate-200 bg-white hover:bg-slate-50"}`}><div className="flex items-start justify-between gap-2"><p className="font-black text-slate-900">{warehouse.codigo} · {warehouse.nombre}</p><StateBadge value={warehouse.estado} /></div>{warehouse.esperado ? <div className="mt-2 grid grid-cols-2 gap-1 text-xs text-slate-600"><p>35 lb llenos: <b>{warehouse.esperado.llenos_35}</b></p><p>35 lb vacíos: <b>{warehouse.esperado.vacios_35}</b></p><p>25 lb llenos: <b>{warehouse.esperado.llenos_25}</b></p><p>25 lb vacíos: <b>{warehouse.esperado.vacios_25}</b></p></div> : <p className="mt-2 text-xs text-amber-800">Sin apertura para esta fecha.</p>}</button>)}</div></section>}
               {day.estado === "PENDIENTE_INICIO" && <OpeningPanel key={day.id} day={day} onSaved={load} />}
-              <div className="grid gap-4 md:grid-cols-2"><StockCard title="Existencia esperada 35 lb" full={day.esperado.llenos_35} empty={day.esperado.vacios_35} warning={day.esperado.llenos_35 < 0 || day.esperado.vacios_35 < 0} /><StockCard title="Existencia esperada 25 lb" full={day.esperado.llenos_25} empty={day.esperado.vacios_25} warning={day.esperado.llenos_25 < 0 || day.esperado.vacios_25 < 0} /></div>
+              <div className="grid gap-4 md:grid-cols-2"><StockCard title={`Existencia esperada 35 lb · ${day.bodega?.nombre || "Bodega"}`} full={day.esperado.llenos_35} empty={day.esperado.vacios_35} warning={day.esperado.llenos_35 < 0 || day.esperado.vacios_35 < 0} /><StockCard title={`Existencia esperada 25 lb · ${day.bodega?.nombre || "Bodega"}`} full={day.esperado.llenos_25} empty={day.esperado.vacios_25} warning={day.esperado.llenos_25 < 0 || day.esperado.vacios_25 < 0} /></div>
               {hasNegativeExpected && <div className="rounded-2xl border border-rose-300 bg-rose-50 p-4 font-bold text-rose-800">El inventario esperado contiene cantidades negativas. Revise el inventario inicial o registre el movimiento faltante.</div>}
               {day.estado === "ABIERTO" && <MovementForms day={day} onSaved={load} />}
-              <div className="grid gap-5 xl:grid-cols-[1fr_1.1fr]"><MovementsPanel movements={day.movimientos || []} />{day.estado === "ABIERTO" ? <ClosePanel key={`close-${day.id}-${day.updated_at}`} day={day} onSaved={load} /> : <section className="rounded-3xl border bg-white p-5"><h2 className="text-lg font-black">Resultado del cierre</h2><div className="mt-4 grid grid-cols-2 gap-3 text-sm"><p>35 lb llenos: <b>{day.diferencia_llenos_35 > 0 ? "+" : ""}{day.diferencia_llenos_35}</b></p><p>35 lb vacíos: <b>{day.diferencia_vacios_35 > 0 ? "+" : ""}{day.diferencia_vacios_35}</b></p><p>25 lb llenos: <b>{day.diferencia_llenos_25 > 0 ? "+" : ""}{day.diferencia_llenos_25}</b></p><p>25 lb vacíos: <b>{day.diferencia_vacios_25 > 0 ? "+" : ""}{day.diferencia_vacios_25}</b></p></div>{day.nota_cierre && <p className="mt-4 rounded-xl bg-slate-100 p-3 text-sm">{day.nota_cierre}</p>}</section>}</div>
+              <div className="grid gap-5 xl:grid-cols-[1fr_1.1fr]"><MovementsPanel movements={day.movimientos || []} />{day.estado === "ABIERTO" ? <ClosePanel key={`close-${day.id}-${day.updated_at}`} day={day} onSaved={load} /> : <section className="rounded-3xl border bg-white p-5"><h2 className="text-lg font-black">Resultado del cierre · {day.bodega?.nombre}</h2><div className="mt-4 grid grid-cols-2 gap-3 text-sm"><p>35 lb llenos: <b>{day.diferencia_llenos_35 > 0 ? "+" : ""}{day.diferencia_llenos_35}</b></p><p>35 lb vacíos: <b>{day.diferencia_vacios_35 > 0 ? "+" : ""}{day.diferencia_vacios_35}</b></p><p>25 lb llenos: <b>{day.diferencia_llenos_25 > 0 ? "+" : ""}{day.diferencia_llenos_25}</b></p><p>25 lb vacíos: <b>{day.diferencia_vacios_25 > 0 ? "+" : ""}{day.diferencia_vacios_25}</b></p></div>{day.nota_cierre && <p className="mt-4 rounded-xl bg-slate-100 p-3 text-sm">{day.nota_cierre}</p>}</section>}</div>
               <LoansPanel loans={loans} onSaved={load} />
             </>}
           </div>

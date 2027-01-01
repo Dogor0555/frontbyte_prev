@@ -520,7 +520,7 @@ function OperationalConfiguration({ context, onSaved }) {
   );
 }
 
-function SaleForm({ configurations, journeyId, subsidyAmount, onSaved }) {
+function SaleForm({ configurations, journeyId, subsidyAmount, bodegas = [], onSaved }) {
   const [form, setForm] = useState(emptySale);
   const [customers, setCustomers] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -559,9 +559,31 @@ function SaleForm({ configurations, journeyId, subsidyAmount, onSaved }) {
           precio_envase: "0",
           ...(previous.detalles[presentation] || {}),
           [field]: value,
+          ...(field === "cantidad" && bodegas.length === 1
+            ? { bodega_cantidades: { [bodegas[0].id]: Math.max(0, Number(value || 0)) } }
+            : {}),
         },
       },
     }));
+  };
+
+  const updateWarehouseQuantity = (presentation, warehouseId, value) => {
+    setForm((previous) => {
+      const current = previous.detalles[presentation] || {};
+      return {
+        ...previous,
+        detalles: {
+          ...previous.detalles,
+          [presentation]: {
+            manejo_envase: "INTERCAMBIO",
+            cantidad_envases: "0",
+            precio_envase: "0",
+            ...current,
+            bodega_cantidades: { ...(current.bodega_cantidades || {}), [warehouseId]: Math.max(0, Number(value || 0)) },
+          },
+        },
+      };
+    });
   };
 
   const detailRows = (configurations || []).map((configuration) => ({
@@ -614,16 +636,23 @@ function SaleForm({ configurations, journeyId, subsidyAmount, onSaved }) {
     event.preventDefault();
     const details = detailRows
       .filter((row) => Number(row.values.cantidad) > 0)
-      .map((row) => ({
-        producto_id: row.producto_id,
-        cantidad: Number(row.values.cantidad),
-        precio_unitario: Number(row.values.precio_unitario),
-        manejo_envase: row.values.manejo_envase || "INTERCAMBIO",
-        cantidad_envases: Number(row.values.cantidad_envases || 0),
-        precio_envase: Number(row.values.precio_envase || 0),
-      }));
+      .map((row) => {
+        const allocations = row.values.bodega_cantidades || (bodegas.length ? { [bodegas[0].id]: Number(row.values.cantidad) } : {});
+        return {
+          producto_id: row.producto_id,
+          cantidad: Number(row.values.cantidad),
+          precio_unitario: Number(row.values.precio_unitario),
+          manejo_envase: row.values.manejo_envase || "INTERCAMBIO",
+          cantidad_envases: Number(row.values.cantidad_envases || 0),
+          precio_envase: Number(row.values.precio_envase || 0),
+          bodegas: bodegas.map((warehouse) => ({ bodega_id: Number(warehouse.id), cantidad: Number(allocations[warehouse.id] || 0) })).filter((item) => item.cantidad > 0),
+        };
+      });
     if (!form.cliente_nombre.trim() || !details.length) {
       return addToast("Indique el cliente y al menos un producto", "error");
+    }
+    if (details.some((detail) => detail.bodegas.reduce((sum, item) => sum + item.cantidad, 0) !== detail.cantidad)) {
+      return addToast("Distribuya la cantidad de cada presentación entre sus bodegas autorizadas", "error");
     }
 
     setSaving(true);
@@ -737,6 +766,21 @@ function SaleForm({ configurations, journeyId, subsidyAmount, onSaved }) {
               <label className="text-xs font-semibold text-slate-600">Cantidad
                 <input type="number" min="0" step="1" value={row.values.cantidad || ""} onChange={(event) => updateDetail(row.presentacion, "cantidad", event.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-base" />
               </label>
+              <div className="col-span-2 rounded-xl border border-blue-100 bg-white p-3 xl:col-span-4">
+                <p className="text-xs font-bold uppercase tracking-wide text-blue-900">Bodega de salida · {row.values.cantidad || 0} cilindro(s)</p>
+                {bodegas.length === 1 ? (
+                  <p className="mt-2 rounded-lg bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-900">{bodegas[0].codigo} · {bodegas[0].nombre}</p>
+                ) : (
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    {bodegas.map((warehouse) => (
+                      <label key={warehouse.id} className="text-xs font-semibold text-slate-600">{warehouse.codigo} · {warehouse.nombre}
+                        <input type="number" min="0" max={row.values.cantidad || 0} step="1" value={row.values.bodega_cantidades?.[warehouse.id] ?? (Number(row.values.cantidad || 0) && warehouse.id === bodegas[0]?.id ? Number(row.values.cantidad) : 0)} onChange={(event) => updateWarehouseQuantity(row.presentacion, warehouse.id, event.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-base" />
+                      </label>
+                    ))}
+                  </div>
+                )}
+                <p className="mt-2 text-xs text-slate-500">Puede repartir la cantidad entre varias bodegas; la suma debe coincidir con los cilindros vendidos.</p>
+              </div>
               <label className="text-xs font-semibold text-slate-600">Precio unitario
                 <input type="number" min="0" step="0.01" value={row.values.precio_unitario || ""} onChange={(event) => updateDetail(row.presentacion, "precio_unitario", event.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-base" />
               </label>
@@ -1139,8 +1183,10 @@ function SellerView({ context }) {
         <Stat label="Abonos crédito" value={currency(journey.totales.abonos_credito)} tone="emerald" />
         <Stat label="A entregar" value={currency(journey.totales.efectivo_esperado_preliminar)} tone="rose" />
       </div>
+      {!context.inventario_bodegas_configurado && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 font-semibold text-amber-900">La administración debe configurar las bodegas y repartir el inventario inicial antes de registrar ventas.</div>}
+      {context.inventario_bodegas_configurado && !context.bodegas?.length && <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 font-semibold text-rose-800">No tiene bodegas autorizadas. Solicite a la administración que le asigne al menos una.</div>}
       {!context.configurations?.length && <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 font-semibold text-blue-800">La administración debe configurar los productos antes de registrar ventas.</div>}
-      {canEdit && context.configurations?.length > 0 && <SaleForm configurations={context.configurations} journeyId={journey.id} subsidyAmount={context.settings?.monto_subsidio ?? 8.04} onSaved={load} />}
+      {canEdit && context.inventario_bodegas_configurado && context.bodegas?.length > 0 && context.configurations?.length > 0 && <SaleForm configurations={context.configurations} journeyId={journey.id} subsidyAmount={context.settings?.monto_subsidio ?? 8.04} bodegas={context.bodegas} onSaved={load} />}
       {canEdit && <ExpenseForm journeyId={journey.id} onSaved={load} />}
       {canEdit && <TamboPayments journeyId={journey.id} abonos={journey.abonos || []} onSaved={load} />}
       {canEdit && <CreditPayments journeyId={journey.id} payments={journey.abonos_credito || []} onSaved={load} />}
@@ -1149,7 +1195,7 @@ function SellerView({ context }) {
         <section className="rounded-3xl border bg-white p-5 shadow-sm">
           <h2 className="mb-4 font-black text-slate-900">Ventas registradas</h2>
           <div className="space-y-3">
-            {(journey.ventas || []).map((sale) => <div key={sale.id} className={`rounded-2xl border p-4 ${sale.estado === "ANULADA" ? "opacity-50" : ""}`}><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="break-words font-bold text-slate-900">{sale.cliente_nombre}</p><p className="break-words text-xs text-slate-500">{[sale.cliente_telefono, sale.cliente_ubicacion].filter(Boolean).join(" · ") || "Sin datos de contacto"}</p><p className="mt-1 break-words text-xs text-slate-500">{sale.tipo_venta} · {sale.detalles?.map((detail) => `${detail.cantidad} de ${formatPresentation(detail.presentacion)}`).join(", ")}</p></div><p className="shrink-0 font-black">{currency(sale.total_venta)}</p></div>{canEdit && sale.estado === "ACTIVA" && <button onClick={() => cancelSale(sale.id)} className="mt-3 rounded-lg border border-rose-200 px-3 py-2 text-sm font-bold text-rose-600 hover:bg-rose-50">Anular venta</button>}</div>)}
+            {(journey.ventas || []).map((sale) => <div key={sale.id} className={`rounded-2xl border p-4 ${sale.estado === "ANULADA" ? "opacity-50" : ""}`}><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="break-words font-bold text-slate-900">{sale.cliente_nombre}</p><p className="break-words text-xs text-slate-500">{[sale.cliente_telefono, sale.cliente_ubicacion].filter(Boolean).join(" · ") || "Sin datos de contacto"}</p><p className="mt-1 break-words text-xs text-slate-500">{sale.tipo_venta} · {saleProducts(sale)}</p></div><p className="shrink-0 font-black">{currency(sale.total_venta)}</p></div>{canEdit && sale.estado === "ACTIVA" && <button onClick={() => cancelSale(sale.id)} className="mt-3 rounded-lg border border-rose-200 px-3 py-2 text-sm font-bold text-rose-600 hover:bg-rose-50">Anular venta</button>}</div>)}
             {!journey.ventas?.length && <p className="text-sm text-slate-500">Todavía no hay ventas.</p>}
           </div>
         </section>
@@ -1185,7 +1231,7 @@ function AdminJourneyCard({ journey, onChanged }) {
               <div>
                 <p className="font-black text-blue-950">{sale.cliente_nombre}</p>
                 <p className="text-xs text-slate-600">{[sale.cliente_telefono, sale.cliente_ubicacion].filter(Boolean).join(" · ") || "Sin datos de contacto"}</p>
-                <p className="mt-1 text-xs font-semibold text-slate-600">{sale.detalles?.map((detail) => `${detail.cantidad} de ${formatPresentation(detail.presentacion)}`).join(", ")}</p>
+                <p className="mt-1 text-xs font-semibold text-slate-600">{saleProducts(sale)}</p>
               </div>
               <div className="text-right">
                 <p className="font-black text-blue-950">{currency(sale.total_venta)}</p>
@@ -1293,9 +1339,12 @@ function AdminHistory() {
   );
 }
 
-const saleProducts = (sale) => (sale.detalles || []).map((detail) =>
-  `${detail.cantidad} de ${formatPresentation(detail.presentacion)}${detail.producto?.nombre ? ` (${detail.producto.nombre})` : ""}`
-).join(", ");
+const saleProducts = (sale) => (sale.detalles || []).map((detail) => {
+  const source = (detail.bodegas || [])
+    .map((item) => `${item.bodega?.nombre || item.bodega?.codigo || "Bodega"}: ${item.cantidad}`)
+    .join(" + ");
+  return `${detail.cantidad} de ${formatPresentation(detail.presentacion)}${detail.producto?.nombre ? ` (${detail.producto.nombre})` : ""} · ${source || "Bodega sin asignación histórica"}`;
+}).join(", ");
 
 function SalesReportSection({ title, description, rows, summary, credit = false }) {
   return (
@@ -1329,6 +1378,7 @@ function LoansReportSection({ loans = [], summary = {} }) {
                 <th className="px-4 py-3">Fecha</th>
                 <th className="px-4 py-3">Cliente y teléfono</th>
                 <th className="px-4 py-3">Presentación</th>
+                <th className="px-4 py-3">Bodega</th>
                 <th className="px-4 py-3 text-right">Prestados</th>
                 <th className="px-4 py-3 text-right">Pendientes</th>
                 <th className="px-4 py-3 text-right">Total</th>
@@ -1344,6 +1394,7 @@ function LoansReportSection({ loans = [], summary = {} }) {
                   <td className="whitespace-nowrap px-4 py-4 font-semibold">{loan.fecha ? formatDate(String(loan.fecha).slice(0, 10)) : ""}</td>
                   <td className="px-4 py-4"><p className="font-black text-gray-900">{loan.cliente_nombre}</p><p className="text-xs text-gray-500">{loan.cliente_telefono || "Sin teléfono"}</p></td>
                   <td className="px-4 py-4">{formatPresentation(loan.presentacion)}</td>
+                  <td className="px-4 py-4">{loan.bodega?.nombre || "Anterior sin bodega"}</td>
                   <td className="px-4 py-4 text-right">{loan.cantidad_original}</td>
                   <td className="px-4 py-4 text-right font-bold">{loan.cantidad_pendiente}</td>
                   <td className="px-4 py-4 text-right">{currency(loan.monto_pendiente)}</td>
@@ -1363,7 +1414,7 @@ function LoansReportSection({ loans = [], summary = {} }) {
                 <div className="min-w-0">
                   <p className="text-xs font-bold uppercase text-violet-600">{loan.fecha ? formatDate(String(loan.fecha).slice(0, 10)) : ""}</p>
                   <h3 className="break-words font-black text-slate-900">{loan.cliente_nombre}</h3>
-                  <p className="text-sm text-slate-500">{loan.cliente_telefono || "Sin teléfono"} · {formatPresentation(loan.presentacion)}</p>
+                  <p className="text-sm text-slate-500">{loan.cliente_telefono || "Sin teléfono"} · {formatPresentation(loan.presentacion)} · {loan.bodega?.nombre || "Anterior sin bodega"}</p>
                 </div>
                 <p className="shrink-0 text-lg font-black">{currency(loan.saldo)}</p>
               </div>
@@ -1662,6 +1713,94 @@ function AdminCustomerLocations() {
   );
 }
 
+function WarehouseConfiguration({ context, onSaved }) {
+  const [rows, setRows] = useState(() => (context.bodegas || []).map((warehouse) => ({
+    id: warehouse.id,
+    codigo: warehouse.codigo,
+    nombre: warehouse.nombre,
+    activo: Boolean(warehouse.activo),
+    idempleados: (context.sellerBalances || []).filter((seller) => seller.bodegas_ids?.includes(Number(warehouse.id))).map((seller) => Number(seller.idempleado)),
+  })));
+  const [saving, setSaving] = useState(false);
+
+  const update = (index, field, value) => setRows((previous) => previous.map((item, itemIndex) => itemIndex === index ? { ...item, [field]: value } : item));
+  const toggleSeller = (index, employeeId, checked) => setRows((previous) => previous.map((item, itemIndex) => {
+    if (itemIndex !== index) return item;
+    const selected = new Set(item.idempleados || []);
+    if (checked) selected.add(Number(employeeId));
+    else selected.delete(Number(employeeId));
+    return { ...item, idempleados: [...selected] };
+  }));
+
+  const save = async () => {
+    if (!rows.some((item) => item.activo)) return addToast("Deje al menos una bodega activa", "error");
+    setSaving(true);
+    try {
+      const savedContext = await api("/admin/bodegas", {
+        method: "PUT",
+        body: JSON.stringify({ bodegas: rows }),
+      });
+      addToast("Bodegas y accesos guardados", "success");
+      setRows((savedContext.bodegas || []).map((warehouse) => ({
+        id: warehouse.id,
+        codigo: warehouse.codigo,
+        nombre: warehouse.nombre,
+        activo: Boolean(warehouse.activo),
+        idempleados: (savedContext.sellerBalances || []).filter((seller) => seller.bodegas_ids?.includes(Number(warehouse.id))).map((seller) => Number(seller.idempleado)),
+      })));
+      await onSaved();
+    } catch (error) {
+      addToast(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="space-y-4 rounded-2xl border border-blue-100 bg-white p-4 shadow-md sm:p-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-xl font-black text-slate-900">Bodegas y acceso de vendedores</h2>
+          <p className="text-sm text-slate-600">Asigne una o varias bodegas a cada vendedor. En la venta solo verá las bodegas autorizadas.</p>
+        </div>
+        <button type="button" onClick={() => setRows((previous) => [...previous, { codigo: `BOD-${previous.length + 1}`, nombre: "", activo: true, idempleados: [] }])} className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-3 text-sm font-bold text-white hover:bg-blue-700"><FaPlus /> Agregar bodega</button>
+      </div>
+      {!rows.length && <p className="rounded-xl border border-dashed p-5 text-sm text-slate-500">Todavía no hay bodegas configuradas. Agregue las bodegas antes de repartir el inventario inicial.</p>}
+      <div className="grid gap-3 xl:grid-cols-2">
+        {rows.map((warehouse, index) => (
+          <article key={warehouse.id || `new-${index}`} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+            <div className="grid gap-3 sm:grid-cols-[minmax(110px,0.45fr)_1fr_auto]">
+              <label className="text-xs font-bold text-slate-600">Código
+                <input value={warehouse.codigo} onChange={(event) => update(index, "codigo", event.target.value.toUpperCase())} maxLength={40} className="mt-1 w-full rounded-lg border bg-white px-3 py-2 text-sm" />
+              </label>
+              <label className="text-xs font-bold text-slate-600">Nombre
+                <input value={warehouse.nombre} onChange={(event) => update(index, "nombre", event.target.value)} maxLength={120} placeholder="Ej. Bodega central" className="mt-1 w-full rounded-lg border bg-white px-3 py-2 text-sm" />
+              </label>
+              <label className="flex items-end gap-2 pb-2 text-xs font-bold text-slate-600"><input type="checkbox" checked={warehouse.activo} onChange={(event) => update(index, "activo", event.target.checked)} /> Activa</label>
+            </div>
+            <div className="mt-4 border-t border-slate-200 pt-3">
+              <p className="mb-2 text-xs font-black uppercase tracking-wide text-slate-600">Vendedores autorizados</p>
+              {!context.sellerBalances?.length ? <p className="text-sm text-slate-500">No hay vendedores activos en esta sucursal.</p> : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {context.sellerBalances.map((seller) => (
+                    <label key={seller.idempleado} className="flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm font-medium text-slate-700">
+                      <input type="checkbox" checked={(warehouse.idempleados || []).includes(Number(seller.idempleado))} disabled={!warehouse.activo} onChange={(event) => toggleSeller(index, seller.idempleado, event.target.checked)} />
+                      <span className="truncate">{seller.nombre}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+            <button type="button" onClick={() => setRows((previous) => previous.filter((_, itemIndex) => itemIndex !== index))} className="mt-3 text-xs font-bold text-rose-700 hover:text-rose-900">Quitar de la configuración</button>
+          </article>
+        ))}
+      </div>
+      <button type="button" onClick={save} disabled={saving || !rows.length} className="rounded-lg bg-blue-700 px-5 py-3 font-bold text-white hover:bg-blue-800 disabled:opacity-50">{saving ? "Guardando..." : "Guardar bodegas y accesos"}</button>
+      <p className="text-xs text-slate-500">Al quitar una bodega usada, se conserva el historial; deja de aparecer para nuevas ventas.</p>
+    </section>
+  );
+}
+
 function AdminView({ context, reloadContext }) {
   const [view, setView] = useState("daily");
   const [date, setDate] = useState(todayInElSalvador());
@@ -1673,14 +1812,15 @@ function AdminView({ context, reloadContext }) {
   const totals = journeys.reduce((result, item) => ({ sellers: result.sellers + 1, sales: result.sales + Number(item.totales.ventas), cash: result.cash + Number(item.totales.efectivo_ventas), closed: result.closed + (item.estado === "CERRADA" ? 1 : 0) }), { sellers: 0, sales: 0, cash: 0, closed: 0 });
   return (
     <div className="space-y-5">
-      <section className="rounded-2xl bg-blue-600 p-4 text-white shadow-md sm:p-6"><div className="flex min-w-0 flex-col gap-4 md:flex-row md:items-end md:justify-between"><div className="min-w-0"><p className="font-semibold text-blue-100">Control de caja</p><h1 className="mt-1 text-2xl font-bold sm:text-3xl">Panel de administración</h1><p className="mt-2 text-sm text-blue-100">Revise la operación diaria, el historial y los reportes.</p></div>{view === "daily" && <label className="block shrink-0 text-sm font-semibold">Fecha<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="mt-1 block max-w-full rounded-lg border-0 px-3 py-3 text-gray-900" /></label>}</div><div className="mt-5 grid grid-cols-1 gap-1 rounded-xl bg-blue-700/60 p-1 sm:inline-flex sm:w-auto sm:flex-wrap"><button onClick={() => setView("daily")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "daily" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Operación diaria</button><button onClick={() => setView("history")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "history" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Historial</button><button onClick={() => setView("sales")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "sales" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Reporte de ventas</button><button onClick={() => setView("locations")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "locations" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Ubicaciones GPS</button></div></section>
+      {!context.inventario_bodegas_configurado && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><p className="font-black">Configuración inicial de bodegas pendiente</p><p className="mt-1">Configure las bodegas y autorice a los vendedores en la pestaña Bodegas. Después distribuya el inventario actual en Control de cilindros.</p><a href="/dashboard/gas/inventario" className="mt-2 inline-block font-black text-blue-700 underline">Ir a distribuir inventario</a></div>}
+      <section className="rounded-2xl bg-blue-600 p-4 text-white shadow-md sm:p-6"><div className="flex min-w-0 flex-col gap-4 md:flex-row md:items-end md:justify-between"><div className="min-w-0"><p className="font-semibold text-blue-100">Control de caja</p><h1 className="mt-1 text-2xl font-bold sm:text-3xl">Panel de administración</h1><p className="mt-2 text-sm text-blue-100">Revise la operación diaria, bodegas, historial y reportes.</p></div>{view === "daily" && <label className="block shrink-0 text-sm font-semibold">Fecha<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="mt-1 block max-w-full rounded-lg border-0 px-3 py-3 text-gray-900" /></label>}</div><div className="mt-5 grid grid-cols-1 gap-1 rounded-xl bg-blue-700/60 p-1 sm:inline-flex sm:w-auto sm:flex-wrap"><button onClick={() => setView("daily")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "daily" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Operación diaria</button><button onClick={() => setView("warehouses")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "warehouses" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Bodegas</button><button onClick={() => setView("history")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "history" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Historial</button><button onClick={() => setView("sales")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "sales" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Reporte de ventas</button><button onClick={() => setView("locations")} className={`w-full rounded-lg px-4 py-3 text-sm font-bold sm:w-auto ${view === "locations" ? "bg-white text-blue-700" : "text-white hover:bg-white/10"}`}>Ubicaciones GPS</button></div></section>
       {view === "daily" ? <>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4"><Stat label="Vendedores activos" value={totals.sellers} /><Stat label="Monto vendido" value={currency(totals.sales)} tone="amber" /><Stat label="Efectivo ventas" value={currency(totals.cash)} tone="emerald" /><Stat label="Cortes cerrados" value={`${totals.closed}/${totals.sellers}`} tone="rose" /></div>
         <OperationalConfiguration context={context} onSaved={reloadContext} />
         <ProductConfiguration context={context} onSaved={reloadContext} />
         <div className="flex items-center justify-between"><h2 className="text-xl font-black text-slate-900">Jornadas del día</h2><button onClick={load} className="rounded-xl border bg-white p-3 text-blue-800"><FaSyncAlt /></button></div>
         {loading ? <p className="py-10 text-center text-slate-500">Cargando jornadas...</p> : <div className="grid gap-5 xl:grid-cols-2">{journeys.map((journey) => <AdminJourneyCard key={journey.id} journey={journey} onChanged={load} />)}{!journeys.length && <div className="rounded-3xl border border-dashed bg-white p-10 text-center text-slate-500 xl:col-span-2"><FaUser className="mx-auto mb-3 text-3xl" />Los vendedores todavía no han ingresado para generar sus jornadas.</div>}</div>}
-      </> : view === "history" ? <AdminHistory /> : view === "sales" ? <AdminSalesReport sellers={context.sellerBalances || []} /> : <AdminCustomerLocations />}
+      </> : view === "warehouses" ? <WarehouseConfiguration context={context} onSaved={reloadContext} /> : view === "history" ? <AdminHistory /> : view === "sales" ? <AdminSalesReport sellers={context.sellerBalances || []} /> : <AdminCustomerLocations />}
     </div>
   );
 }
